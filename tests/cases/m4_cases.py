@@ -1229,6 +1229,44 @@ s, c, f = circuit_project("circuit_crystal", [("Y1", "12MHz", "", "C11"), ("C1",
                           {"XI": [("Y1", "1", ""), ("C1", "1", "")], "XO": [("Y1", "2", ""), ("R1", "1", "")], "GND": [("C1", "2", ""), ("R1", "2", "")]}, PASS)
 want("check: a crystal terminal with no load capacitor is a circuit finding", out(s, "done") and [x["item"] for x in f] == ["crystal-load Y1"], (s, f))
 
+# ---- 0.9.0: an LED's current, an enable left floating, a feedback divider
+# source: the comparison with Copper's design review (14 Nov 2026)
+LED = {**PASS, "C9500002": ("K", "A")}
+led_nets = {"+5V": [("R1", "1", ""), ("C1", "1", "")], "A": [("R1", "2", ""), ("D1", "2", "A")], "GND": [("D1", "1", "K"), ("C1", "2", "")]}
+led_comps = lambda ohm: [("D1", "LED red", "", "C9500002"), ("R1", ohm, "", "C11"), ("C1", "100n", "", "C11")]  # noqa: E731
+s, c, f = circuit_project("circuit_led_current", led_comps("100"), led_nets, LED)
+want("check: an LED at 32 mA from a 5 V rail is a circuit finding", out(s, "done") and [x["item"] for x in f] == ["led-current D1"] and "32.0 mA" in f[0]["message"], (s, f))
+s, c, f = circuit_project("circuit_led_current_ok", led_comps("330"), led_nets, LED)
+want("check: the same LED through 330 ohms is no finding", out(s, "done") and f == [], (s, f))
+s, c, f = circuit_project("circuit_led_current_stated", led_comps("100"), led_nets, LED, extra='[nets."+5V"]\nvoltage_v = 3.3\n')
+want("check: [nets] voltage_v takes the place of the rail's name", out(s, "done") and f == [], (s, f))
+s, c, f = circuit_project("circuit_enable", [("U1", "ldo", "", "C9500005"), ("C1", "100n", "", "C11")],
+                          {"EN_HOLD": [("U1", "1", "EN_1"), ("C1", "1", "")], "GND": [("U1", "2", "GND"), ("C1", "2", "")]}, {**PASS, "C9500005": ("EN_1", "GND")})
+want("check: an enable pin with only a capacitor on it is a circuit finding", out(s, "done") and [x["item"] for x in f] == ["enable-floating U1 EN_1"], (s, f))
+s, c, f = circuit_project("circuit_enable_ok", [("U1", "ldo", "", "C9500005"), ("R1", "100k", "", "C11")],
+                          {"EN_HOLD": [("U1", "1", "EN_1"), ("R1", "1", "")], "GND": [("U1", "2", "GND"), ("R1", "2", "")]}, {**PASS, "C9500005": ("EN_1", "GND")})
+want("check: an enable pin pulled down is no finding", out(s, "done") and f == [], (s, f))
+REG = {**PASS, "C9500006": ("FB_4", "GND")}
+fb_nets = {"V5": [("R1", "1", ""), ("C1", "1", "")], "FB": [("U1", "1", "FB_4"), ("R1", "2", ""), ("R2", "1", "")], "GND": [("U1", "2", "GND"), ("R2", "2", ""), ("C1", "2", "")]}
+fb_comps = lambda top, bottom: [("U1", "buck-boost", "", "C9500006"), ("R1", top, "", "C11"), ("R2", bottom, "", "C11"), ("C1", "22u", "", "C11")]  # noqa: E731
+VREF = '[parts.C9500006]\nvref_v = 0.5\nsource = "datasheet: FB regulates to 500 mV"\n'
+s, c, f = circuit_project("circuit_feedback_swapped", fb_comps("22k", "150k"), fb_nets, REG)
+want("check: a feedback divider with its resistors swapped is a circuit finding", out(s, "done") and [x["item"] for x in f] == ["feedback U1 FB_4"] and "swapped" in f[0]["message"], (s, f))
+s, c, f = circuit_project("circuit_feedback_plain", fb_comps("150k", "22k"), fb_nets, REG)
+want("check: the badge carrier's divider, by the rail's name alone, is no finding", out(s, "done") and f == [], (s, f))
+s, c, f = circuit_project("circuit_feedback_vref", fb_comps("150k", "22k"), fb_nets, REG, extra=VREF)
+want("check: with [parts] vref_v the divider's 3.91 V is found against a rail named V5", out(s, "done") and [x["item"] for x in f] == ["feedback U1 FB_4"] and "3.91 V" in f[0]["message"], (s, f))
+s, c, f = circuit_project("circuit_feedback_stated", fb_comps("150k", "22k"), fb_nets, REG, extra=VREF + '[nets.V5]\nvoltage_v = 3.91\n')
+want("check: with the rail stated as 3.91 V the divider is no finding", out(s, "done") and f == [], (s, f))
+s, c, f = circuit_project("circuit_bad_voltage", fb_comps("150k", "22k"), fb_nets, REG, extra='[nets.V5]\nvoltage_v = 0\n')
+want("check: [nets] voltage_v of 0 is refused (config)", err(c) == "config" and "voltage_v" in c["error"]["message"], c)
+# review 25, 12 and 9
+s, c, f = circuit_project("circuit_bad_vref", fb_comps("150k", "22k"), fb_nets, REG, extra=VREF.replace("0.5", "-1"))
+want("check: [parts] vref_v below 0 is refused (config)", err(c) == "config" and "vref_v" in c["error"]["message"], c)
+s, c, f = circuit_project("circuit_stated_unmatched", fb_comps("150k", "22k"), fb_nets, REG, extra=VREF.replace("C9500006", "C9500007") + '[nets.V6]\nvoltage_v = 3.91\n')
+want("check: a voltage_v and a vref_v that name nothing in the netlist are warned (stated-unmatched)",
+     out(s, "done") and f == [] and "stated-unmatched" in wcodes(c) and all(k in json.dumps(c) for k in ("V6", "C9500007")), (s, c))
+
 # a Preferred Extended part carries no loading fee (GUIDELINES check 3); 0.5.1 warned of one
 rec = {"C9500001": jlc("C9500001", lib="expand"), "C11": jlc("C11", lib="expand")}
 rec["C11"]["part"]["preferredComponentFlag"] = True

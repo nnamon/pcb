@@ -61,6 +61,7 @@ For a board that already exists, `pcb init BOARD` writes a `pcb.toml` beside it 
 [nets.V3V3]
 class = "power"          # held to [quality] power_width_mm
 current_a = 0.3          # the width-current check
+voltage_v = 3.3          # the rail's voltage, where its name gives none or another (circuit checks)
 
 [nets.XTAL_IN]
 class = "critical"       # with --project, pcb route never rips or lays it
@@ -111,7 +112,7 @@ why = "J1's shell tabs overlap C1's courtyard by design; checked against the con
 
 The other sections are `[assembly]` (machine sides, hand-fitted parts, designator renames, boards ordered, the service), `[finish]`, `[outline]` (`rect_mm`, or a GeoJSON `file`), `[[keepout]]`, `[fill]` and `fill_grow_mm`, `[[stitch]]`, `[[net_tie]]`, `[[pad_override]]`, `[[drc_allow]]`, `[[paste]]`, `[[art]]`, `[parts.<LCSC>]`, `[bringup]`, `[drawing]` and `[decisions]`. `[parts.<LCSC>]` holds CPL offsets and datasheet pin names, and needs a `source` saying where they came from. `[decisions]` records owner decisions an agent must not ask about again. The fields of every section are the structs in [`src/project.rs`](src/project.rs); "Project file" in [`DESIGN.md`](DESIGN.md) explains most of them.
 
-`[project] pcb` pins the tool, for example `pcb = "0.8"`. The commands that check the project (`status`, `parts`, `sync`, `place`, `zone`, `paste`, `art`, `check`, `gate pass`, `release`, `drawing`, `render --look`) refuse a build of another MINOR version, and a pin of `"0.8.0"` accepts that version alone. A MINOR release of `pcb` is one that could make a passing board fail or changes a file `pcb release` writes, so a pinned board keeps being judged by the checks it was designed under.
+`[project] pcb` pins the tool, for example `pcb = "0.9"`. The commands that check the project (`status`, `parts`, `sync`, `place`, `zone`, `paste`, `art`, `check`, `gate pass`, `release`, `drawing`, `render --look`) refuse a build of another MINOR version, and a pin of `"0.9.0"` accepts that version alone. A MINOR release of `pcb` is one that could make a passing board fail or changes a file `pcb release` writes, so a pinned board keeps being judged by the checks it was designed under.
 
 ## Coordinates
 
@@ -187,7 +188,7 @@ KiCad's DRC runs twice, once with the board's own rules and once with the fab's 
 | Finding | Condition |
 | --- | --- |
 | `erc` | KiCad's ERC on the schematic, when `[project] netlist` is a `.kicad_sch`: each violation type KiCad calls an error, plus `multiple_net_names` and `same_local_global_label`, where a net isn't the net its name says. Other ERC warnings are listed in one warning (`erc-warnings`); library-link warnings are ignored. With a `.net` file it warns `erc-skipped` |
-| `circuit` | Five rules of thumb over the netlist, each waivable where it doesn't apply: an IC supply pin with no capacitor to ground (`decoupling U1 +3V3`); a USB-C receptacle's CC1 or CC2 with no 5.1 kΩ to ground and no controller, the two tied together, or a pull-down of another value (`usb-cc J1 CC1`); an I2C net with no pull-up to a supply (`i2c-pullup U1 SDA`); a crystal terminal with no load capacitor to ground (`crystal-load Y1`); a two-pin LED with no resistor in series on either terminal (`led-resistor D1`). They read reference prefixes (`U`, `C`, `R`, `Y`, `D`, `J`), pin names and net names, so a part named otherwise isn't judged |
+| `circuit` | Eight rules of thumb over the netlist, each waivable where it doesn't apply: an IC supply pin with no capacitor to ground (`decoupling U1 +3V3`); a USB-C receptacle's CC1 or CC2 with no 5.1 kΩ to ground and no controller, the two tied together, or a pull-down of another value (`usb-cc J1 CC1`); an I2C net with no pull-up to a supply (`i2c-pullup U1 SDA`); a crystal terminal with no load capacitor to ground (`crystal-load Y1`); a two-pin LED with no resistor in series on either terminal (`led-resistor D1`); an LED whose resistor passes more than 20 mA from a rail of known voltage, taking 1.8 V across the LED (`led-current D1`); an IC's enable or shutdown pin with nothing on its net, or only capacitors and test points (`enable-floating U1 EN`); a regulator's feedback pin connected to nothing or with no resistor from the output, or a divider that doesn't set the output rail's voltage (`feedback U1 FB`). They read reference prefixes (`U`, `C`, `R`, `Y`, `D`, `J`), pin names and net names, so a part named otherwise isn't judged |
 | `stale` | `pcb zone`, `paste` or `art` hasn't run since its settings or files changed; what `paste` or `art` made is missing from the board; or the board differs from the schematic (parts, values, LCSC codes, flags, every pad's net) or from a `[[place]]` |
 | `width-current` | The narrowest track per layer on a net with `current_a`, against IPC-2221 at a 10 °C rise (outer 1 oz, inner 0.5 oz) |
 | `via-current` | A net with `current_a` whose pads are joined only through vias that together carry less: each via carries what its barrel does (IPC-2221 at a 10 °C rise, 18 µm plating: 1.4 A for a 0.3 mm hole). The item names the first via (`V5 via 30.5 44.2`) |
@@ -195,6 +196,7 @@ KiCad's DRC runs twice, once with the board's own rules and once with the fab's 
 | `edge` | A part's footprint origin farther than `max_mm` from the outline, measured towards its side, or outside the outline; or a hole with less than `min_web_mm` of board to the nearest edge |
 | `spec` | With a `[finish]` and Economic assembly: a board spec the service refuses (4 layers other than green, ENIG other than green, black 2-layer without HASL). On 6 layers it warns `spec-unchecked` instead |
 | `via-in-pad` | A via's hole in a pasted pad of an assembled part; an open drill wicks solder away from the joint |
+| `thermal-vias` | A thermal pad with no via in it. A thermal pad is an SMD pad of 4 mm² or more on a part with reference `U`, `IC` or `Q`, sitting among four or more other pads and not at their edge |
 | `paste` | An assembled SMD pad with no paste |
 | `paste-unassembled` | Paste on a part left out of the CPL, on its pads or drawn in its footprint, which JLCPCB would print and reflow into a solder bump |
 | `side` | An assembled part on a side not in `machine_sides` |
@@ -231,11 +233,11 @@ KiCad's DRC judges the board's objects and the read-back judges the plotted shap
 | --- | --- |
 | 2 Pins against the datasheet | Pin names against JLCPCB's symbol or your datasheet names; it can't read a datasheet or a connector drawing |
 | 3 JLCPCB eligibility and stock | `pcb parts` |
-| 4 Ratings and margins | `circuit`: decoupling, USB-C CC resistors, I2C pull-ups, crystal load capacitors and LED resistors are present; apart from the 5.1 kΩ CC pull-down, not their values, ratings or margins |
+| 4 Ratings and margins | `circuit`: decoupling, USB-C CC resistors, I2C pull-ups, crystal load capacitors and LED resistors are present, enables are tied, and three values are checked (the 5.1 kΩ CC pull-down, an LED's current, a feedback divider's set point); no other value, rating or margin |
 | 6 Design for test | `testpoint`, and `erc`: KiCad's ERC |
 | 7 DRC | `pcb check`, twice |
 | 8 Netlist match | `stale`: the board against the schematic |
-| 9 Current, thermal and signal | `width-current`, `via-current`, `near`, `quality` (the decoupling loop and ground under critical nets among its measures); not heat, and not a return path's shape beyond ground being under the track |
+| 9 Current, thermal and signal | `width-current`, `via-current`, `thermal-vias`, `near`, `quality` (the decoupling loop and ground under critical nets among its measures); not heat, and not a return path's shape beyond ground being under the track |
 | 10 Mechanical fit | `[[edge]]`, footprint keep-outs, the off-board refusal; not mating parts or enclosures |
 | 11 to 13 Gerber set, connectivity, DFM | The read-back |
 | 14 Paste layer | `paste`, `paste-unassembled`, `via-in-pad` |
@@ -253,7 +255,7 @@ Checks 1, 5, 17, 18 and 20, and the rest of check 4, are a person's or a reviewe
 - Paste drawn as footprint graphics counts for `paste-unassembled` only: on an assembled part `paste` still asks for paste on the pads, and the Gerber read-back doesn't judge drawn paste. Draw paste as pads.
 - The copper lengths `pcb` measures are lower bounds: a path counts a fill as the straight line between the two things it joins, and a via as 1.6 mm. `via-current` judges a group of vias that is the only copper between some of a net's pads. It holds `current_a` against every branch, so a pull-up behind one via on a 2 A net is a finding to waive, and it stays silent where the current is shared between vias that join different pieces of copper. The decoupling loop is measured for the nearest capacitor of each IC supply net, not for each supply pin, and only when the netlist names or types the IC's supply pins.
 - A bottom-side part's CPL rotation follows the rule JLCPCB's importers use (180 minus KiCad's angle, plus the part's offset). No order of ours has proved it, so `cpl-bottom` stays a finding until the placement preview has been checked.
-- The `circuit` rules check that a part is there, not that it is the right value or near enough: a 100 pF capacitor passes `decoupling`, and its distance from the pin is a `[[near]]` rule's. `pcb search` and `pcb parts --live` use JLCPCB's parts API, which is not a published interface and can change.
+- Most `circuit` rules check that a part is there, not that it is the right value or near enough: a 100 pF capacitor passes `decoupling`, and its distance from the pin is a `[[near]]` rule's. `led-current` judges only a path with a rail whose voltage is in its name or in `[nets] voltage_v`. It takes 1.8 V across the LED, so a blue or white LED within its rating can be reported, and it doesn't judge a string of LEDs. `feedback` checks the set point only with the part's `[parts.<LCSC>] vref_v`; without it, it finds only a divider that would need a reference outside 0.4 V to 1.3 V, and reports a part whose reference really is outside that range. It doesn't read a pin named `ADJ`, a divider fed from two nets, or a net with anything but resistors, capacitors and test points on it. `enable-floating` doesn't read `ON/OFF`, `STBY`, `RUN`, reset pins, or an enable that shares its pin (`EN/SYNC`). For `thermal-vias` one via is enough; it doesn't check that the via reaches copper on the other side, and it skips a middle pad with no net and any pad under 4 mm². `pcb search` and `pcb parts --live` use JLCPCB's parts API, which is not a published interface and can change.
 - `pcb route` refuses a board with track arcs (`arc-unsupported`): replace them with segments, or route that net by hand. Paste windows work on the top side only, and `add_via` makes through vias only.
 - `pcb new --layers 6` is accepted, but `pcb sync` can't make the board. JLCPCB publishes no Economic assembly colour or finish rules for 6 layers, so on that process `pcb check` warns `spec-unchecked` and doesn't judge the spec. There is no 8-layer fab file.
 - Fab files exist for JLCPCB's 1.6 mm 2-, 4- and 6-layer processes. Another process is a new file in `fab/` and a line in `src/fab.rs`.

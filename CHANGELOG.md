@@ -2,6 +2,22 @@
 
 The minor version is the milestone (see "Milestones" in `DESIGN.md`): 0.4.0 is M4. A patch is a fix within a milestone. Review reports are in `docs/reviews/`.
 
+## 0.9.0 (15 Nov 2026)
+
+Three circuit rules that read values, and a check for thermal pads. A new MINOR: a board that passed can fail on `circuit` or `thermal-vias`, so a project moves its `[project] pcb` pin to `"0.9"` and runs `pcb check` again. Source: the comparison with Copper's design review (14 Nov 2026). `DESIGN.md`, "Values in the circuit, and thermal pads".
+
+- **`circuit` rules:**
+  - `led-current`: an LED whose series resistor passes more than 20 mA from a rail of known voltage, taking 1.8 V across the LED. Infrared LEDs are not judged.
+  - `enable-floating`: an IC's `EN`, `SHDN` or `CE` pin with nothing on its net, or only capacitors and test points. A no-connect mark on the pin doesn't hide it.
+  - `feedback`: a regulator's `FB` pin connected to nothing, or with a resistor to ground and none from the output, or a divider that doesn't set the output rail's voltage.
+- **Project file:** `[nets.<NET>] voltage_v` gives a rail's voltage where its name gives none or another. `[parts.<LCSC>] vref_v` gives a regulator's feedback reference, and with it `feedback` checks the set point to 5 %. One that names no net or part of the netlist is warned (`stated-unmatched`).
+- **`thermal-vias`:** a finding for an IC's or transistor's thermal pad (4 mm² or more, among the part's other pads) with no via in it.
+- **`pcb status`** names every problem when the board file is missing. It named only the missing board.
+- **`pcb new`:** the release workflow it writes passes on a `TAGS.tsv` with no version yet.
+- **Paddle-keyer:** the board ordered as v1.0.0 has no via in the RP2040's thermal pad, so `thermal-vias U1.57` is a finding on it. Both fixtures waive it; the paddle-keyer project needs the waiver, or vias, when it moves to 0.9.
+
+Not judged: an LED fed from a GPIO with no rail in its path, a string of LEDs, a pin named `ADJ`, a divider fed from two nets, a thermal pad under 4 mm² or with no net, and whether a thermal pad's vias reach copper on the other side. Review: `docs/reviews/25_0.9.0.md`.
+
 ## 0.8.0 (14 Nov 2026)
 
 Bottom-side assembly, three of review 21's open findings, and routing attempts that differ. A new MINOR: `pcb release` writes a different CPL rotation for a bottom-side part, and a board that passed can fail on `edge`, `silk-owner` or `paste-unassembled`, so a project moves its `[project] pcb` pin to `"0.8"` and runs `pcb check` again.

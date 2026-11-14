@@ -101,6 +101,7 @@ Every `pcb` error and warning carries one of these codes (see `src/contract.rs` 
 | `plane-open` | route | A zone's net has pads its fills do not join. The router lays nothing for a zone's net. Run `pcb zone` (with a `[[stitch]]`), or name the net in `--nets` |
 | `route-partial` | route | The result was worse only where some nets' new copper ran; that copper was dropped (`data.dropped_nets`) and the rest written. Route those nets again, or lay them with `pcb edit` |
 | `erc-warnings` | check | KiCad's ERC reported warnings on the schematic (counted by type); they do not fail the check |
+| `stated-unmatched` | check | A `[nets.<NET>] voltage_v` or `[parts.<LCSC>] vref_v` names no net or part of the netlist, so the circuit checks do not read it. Name the net in full (`/sheet/NET`) and the LCSC code as the schematic writes it |
 | `erc-skipped` | check | `[project] netlist` is a `.net` file, so KiCad's ERC did not run. Run ERC where the schematic is drawn |
 | `basic-other-package` | search | No Basic or Preferred part for the words in the asked package; Basic parts in other packages are listed |
 | `standard-only` | search | Parts that need Standard assembly were left out; `--standard` lists them |

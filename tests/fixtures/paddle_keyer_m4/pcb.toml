@@ -485,3 +485,8 @@ at = [-3.2, -10.65]
 rot_deg = 180
 side = "top"
 
+
+[[waiver]]
+check = "thermal-vias"
+item = "U1.57"
+why = "v1.0.0 was ordered with no via in the RP2040's pad; it dissipates under 0.1 W here and the pad joins the top ground pour on all four sides"

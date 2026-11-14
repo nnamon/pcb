@@ -30,7 +30,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git fetch --tags --force origin
           mkdir -p "$RUNNER_TEMP/out"
-          grep -v '^#' TAGS.tsv | grep -v '^[[:space:]]*$' | while IFS=$'\t' read -r tag sha msg; do
+          { grep -v '^#' TAGS.tsv || [ $? -eq 1 ]; } | { grep -v '^[[:space:]]*$' || [ $? -eq 1 ]; } | while IFS=$'\t' read -r tag sha msg; do
             [ -n "$tag" ] || continue
             if ! git cat-file -e "${sha}^{commit}" 2>/dev/null; then
               echo "::error::$tag: commit $sha is not in the repository"; exit 1

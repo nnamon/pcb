@@ -72,11 +72,13 @@ machine_sides = ["top"]
 [decisions]                    # owner decisions the agent must not re-ask: key = {{ text = "...", date = "YYYY-MM-DD" }}
 
 # Net rules. class = "critical": laid by hand, never by the router. class = "power": held to [quality]
-# power_width_mm. current_a sets the width and rating checks.
+# power_width_mm. current_a sets the width and rating checks. voltage_v gives a rail's voltage where its name
+# gives none or another; the circuit checks read it.
 # [nets.V3V3]
 # class = "power"
 # current_a = 0.5
 # width_mm = 0.4
+# voltage_v = 3.3
 
 # What the placement must keep. One [[near]] per decoupling or regulator capacitor, one [[edge]] per group of
 # connectors, switches or holes that belongs at an edge.

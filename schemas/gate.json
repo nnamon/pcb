@@ -109,7 +109,8 @@
               "silk-owner",
               "erc",
               "circuit",
-              "via-current"
+              "via-current",
+              "thermal-vias"
              ]
             },
             "item": {

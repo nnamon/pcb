@@ -22,6 +22,7 @@
 //!   trace, a detour, vias on a two-pad net, a route in slivers, a net of many widths, a top track over a bottom one,
 //!   a pour in small pieces.
 //! - **via-current** (0.7.0): a net with `current_a` whose pads are joined only through vias that carry less.
+//! - **thermal-vias** (0.9.0): an IC's or transistor's thermal pad with no via in it.
 //! - **silk-owner** (M5a): a footprint's reference, shown on the silkscreen, sits nearer another part's pads than
 //!   its own (GUIDELINES check 15). Designators drawn as artwork (`[[text]]`, a project's own legend) are not read.
 //! - **edge-setting** (M5a): an outline with arcs and a board copper-to-edge setting under the fab file's value for it.
@@ -89,6 +90,7 @@ fn fix_of(check: &str, item: &str) -> Option<String> {
         "testpoint" => "add the test point to the schematic, then pcb sync".into(),
         "erc" => "fix the schematic; pcb sync brings the change to the board".into(),
         "circuit" => "fix the schematic, then pcb sync; or waive it with the reason it does not apply".into(),
+        "thermal-vias" => "pcb edit: `add_via` ops inside the pad, clear of its paste windows".into(),
         "via-current" => "pcb edit: add vias beside this one (`add_via` ops), each joined to the same copper on both layers".into(),
         "edge-setting" => "set board.design_settings.rules.min_copper_edge_clearance in the .kicad_pro, then pcb zone".into(),
         _ => return None,
@@ -348,6 +350,7 @@ pub fn run_with(l: &Loaded, work: &Path, fab_read_back: bool) -> Result<Report> 
 
     // the schematic: KiCad's ERC, and the circuit checks over the netlist (GUIDELINES checks 4 to 6)
     let mut erc_warning = None;
+    let mut stated_warning = None;
     if let Some(rel) = p.project.netlist.as_ref() {
         let path = l.path.parent().unwrap_or(Path::new(".")).join(rel);
         if path.extension().and_then(|e| e.to_str()) == Some("kicad_sch") {
@@ -362,7 +365,15 @@ pub fn run_with(l: &Loaded, work: &Path, fab_read_back: bool) -> Result<Report> 
             erc_warning = Some(crate::contract::warn("erc-skipped", format!("[project] netlist is {rel}, not a .kicad_sch, so KiCad's ERC did not run; run it where the schematic is drawn")));
         }
         let nl = crate::netlist::load(&path, &work.join("netlist"))?;
-        for c in crate::circuit::run(&nl) {
+        // a stated voltage or reference that names nothing in the netlist changes nothing, silently (review 25, 9)
+        let unmatched: Vec<String> = p.nets.iter().filter(|(n, r)| r.voltage_v.is_some() && !nl.nets.iter().any(|x| &x.name == *n)).map(|(n, _)| format!("[nets.{n:?}] voltage_v"))
+            .chain(p.parts.iter().filter(|(code, r)| r.vref_v.is_some() && !nl.comps.iter().any(|c| c.lcsc().as_deref() == Some(code.as_str()))).map(|(code, _)| format!("[parts.{code}] vref_v")))
+            .collect();
+        if !unmatched.is_empty() {
+            stated_warning = Some(crate::contract::warn("stated-unmatched", format!("{} name(s) no net or part of the netlist, so the circuit checks do not read them; a net is named in full (`/sheet/NET`) and an LCSC code as the schematic writes it", unmatched.join(", "))));
+        }
+        let stated = crate::circuit::Stated { volts: p.nets.iter().filter_map(|(n, r)| Some((n.clone(), r.voltage_v?))).collect(), vref: p.parts.iter().filter_map(|(code, r)| Some((code.clone(), r.vref_v?))).collect() };
+        for c in crate::circuit::run(&nl, &stated) {
             add("circuit", c.item, 1, c.message);
         }
         // the copper of each IC's decoupling loop, against the project's limit (copper.rs)
@@ -478,6 +489,41 @@ pub fn run_with(l: &Loaded, work: &Path, fab_read_back: bool) -> Result<Report> 
             let windowed = windows.iter().any(|w| crate::zone::pad_has_point(q, (w.x, w.y)));
             if !q.layers.iter().any(|x| x == paste) && !windowed {
                 add("paste", format!("{}.{}", fp.reference, q.number), 1, format!("{}.{} is an SMD pad of an assembled part with no paste opening", fp.reference, q.number));
+            }
+        }
+    }
+
+    // a thermal pad with no via in it: the heat has only the copper of its own layer (GUIDELINES check 9, copper for
+    // parts that dissipate heat; source: the comparison with Copper's design review, 14 Nov 2026). A thermal pad
+    // here is an IC's or transistor's SMD pad of 4 mm² or more, by pad number, that sits among the part's other
+    // pads and not at their edge, on a part with four or more other pads. A tab at the end of a row is not one.
+    for fp in b.footprints.iter().filter(|fp| { let e = fp.reference.find(|c: char| !c.is_ascii_alphabetic()).unwrap_or(fp.reference.len()); matches!(fp.reference[..e].to_ascii_uppercase().as_str(), "U" | "IC" | "Q") }) {
+        let copper: Vec<&crate::board::Pad> = fp.pads.iter().filter(|q| !q.number.is_empty() && q.layers.iter().any(|x| x.ends_with(".Cu"))).collect();
+        let numbers: std::collections::BTreeSet<&str> = copper.iter().map(|q| q.number.as_str()).collect();
+        for num in numbers {
+            let (own, rest): (Vec<&crate::board::Pad>, Vec<&crate::board::Pad>) = copper.iter().partition(|q| q.number == num);
+            let area: f64 = own.iter().map(|q| q.w * q.h).sum();
+            if rest.len() < 4 || area < 4.0 - 1e-9 || own.iter().any(|q| q.kind != "smd" || q.net.is_empty()) {
+                continue;
+            }
+            // among the other pads: its middle is inside the box of their centres, clear of the box's sides
+            let (cx, cy) = (own.iter().map(|q| q.x).sum::<f64>() / own.len() as f64, own.iter().map(|q| q.y).sum::<f64>() / own.len() as f64);
+            // in the footprint's own frame, so a part at an angle is judged as it is drawn
+            let local = |x: f64, y: f64| crate::board::rotate(x - fp.x, y - fp.y, -fp.rot);
+            let (lx0, ly0, lx1, ly1) = rest.iter().map(|q| local(q.x, q.y)).fold((f64::MAX, f64::MAX, f64::MIN, f64::MIN), |a, q| (a.0.min(q.0), a.1.min(q.1), a.2.max(q.0), a.3.max(q.1)));
+            let (lcx, lcy) = local(cx, cy);
+            let inside = |v: f64, a: f64, b: f64| b - a > 1e-6 && v > a + (b - a) * 0.2 && v < b - (b - a) * 0.2;
+            if !(inside(lcx, lx0, lx1) && inside(lcy, ly0, ly1)) {
+                continue;
+            }
+            let on = if own[0].layers.iter().any(|x| x == "B.Cu") { "B.Cu" } else { "F.Cu" };
+            // a via in any of the pads, or between them when the pad is split into several of one number (review
+            // 25, 10): inside the box of their centres
+            let (bx0, by0, bx1, by1) = own.iter().map(|q| local(q.x, q.y)).fold((f64::MAX, f64::MAX, f64::MIN, f64::MIN), |a, q| (a.0.min(q.0), a.1.min(q.1), a.2.max(q.0), a.3.max(q.1)));
+            let between = |x: f64, y: f64| { let (lx, ly) = local(x, y); own.len() > 1 && lx >= bx0 && lx <= bx1 && ly >= by0 && ly <= by1 };
+            let vias = b.vias.iter().filter(|v| v.net == own[0].net && v.layers.iter().any(|x| x == on) && (own.iter().any(|q| pad_gap(q, (v.x, v.y)) < 1e-6) || between(v.x, v.y))).count();
+            if vias == 0 {
+                add("thermal-vias", format!("{}.{num}", fp.reference), 1, format!("{}.{num} is a thermal pad of {area:.1} mm² on {} with no via in it; its heat has only the {} copper to leave by. Add vias in the pad, between its paste windows, to copper on the other side, or waive it with the part's dissipation", fp.reference, own[0].net, if on == "B.Cu" { "bottom" } else { "top" }));
             }
         }
     }
@@ -710,6 +756,7 @@ pub fn run_with(l: &Loaded, work: &Path, fab_read_back: bool) -> Result<Report> 
     // the files as the fab will read them (M5a): what pcb release would refuse, found before a release is made
     let mut warnings = vec![];
     warnings.extend(erc_warning);
+    warnings.extend(stated_warning);
     if p.finish.is_none() {
         warnings.push(crate::contract::warn("finish-unset", "pcb.toml has no [finish]: the board spec is not held against the assembly service (spec)".to_string()));
     } else if !fab.economic_rules_read && asm.and_then(|a| a.service.as_deref()).unwrap_or("economic") == "economic" {

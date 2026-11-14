@@ -1230,6 +1230,26 @@ def g_m5a():
     d, c, f = checked("m5_via_in_pad_bare", two + 'via("A", 10, 10)\n')
     want("m5a via_in_pad_unassembled", not any(k[0] == "via-in-pad" for k in f), f"no via-in-pad on a board with no assembled part ({sorted(f)})", c)
 
+    # 0.9.0, source: the comparison with Copper's design review (14 Nov 2026): a thermal pad with no via in it. U1
+    # and U3 each have four pins round a 3 mm square pad; U3's has a via. U2's 3 mm pad is a tab beyond its row of
+    # pins, and R9's large middle pad is on a part that is no IC. Review 25, 12 and 10: U4 turned 37 degrees and U6 on
+    # the bottom turned 90, both bare; U5 on the bottom with a via; U7's pad split in four with its via in the gap
+    split = '[("1", -3, -3, "", 0.6, 0.6), ("2", 3, -3, "", 0.6, 0.6), ("3", 3, 3, "", 0.6, 0.6), ("4", -3, 3, "", 0.6, 0.6), ("5", -1, -1, "G", 1.4, 1.4), ("5", 1, -1, "G", 1.4, 1.4), ("5", 1, 1, "G", 1.4, 1.4), ("5", -1, 1, "G", 1.4, 1.4)]'
+    flip = "f.Flip(f.GetPosition(), pcbnew.FLIP_DIRECTION_LEFT_RIGHT)\n"
+    ring = '[("1", -3, -3, "", 0.6, 0.6), ("2", 3, -3, "", 0.6, 0.6), ("3", 3, 3, "", 0.6, 0.6), ("4", -3, 3, "", 0.6, 0.6), ("5", 0, 0, "G", 3.0, 3.0)]'
+    tab = '[("1", -3, 0, "", 0.6, 0.6), ("2", -1, 0, "", 0.6, 0.6), ("3", 1, 0, "", 0.6, 0.6), ("4", 3, 0, "", 0.6, 0.6), ("5", 0, 4, "G", 3.0, 3.0)]'
+    d, c, f = checked("r9_thermal_vias", f'fp("U1", 6, 6, {ring})\nfp("U3", 16, 6, {ring})\nvia("G", 16.5, 6.5)\nfp("U2", 26, 5, {tab})\nfp("R9", 34, 6, {ring})\n'
+                      f'f = fp("U4", 6, 20, {ring})\nf.SetOrientationDegrees(37)\nf = fp("U5", 16, 20, {ring})\n{flip}via("G", 16, 20)\n'
+                      f'f = fp("U6", 26, 20, {ring})\n{flip}f.SetOrientationDegrees(90)\nf = fp("U7", 34, 20, {split})\nvia("G", 34, 20)\n')
+    # a waiver takes it (0.9.0's first full run: the project file refused the check's name in a [[waiver]])
+    dw, cw, fw = checked("r9_thermal_vias_waived", f'fp("U1", 6, 6, {ring})\n', toml='[[waiver]]\ncheck = "thermal-vias"\nitem = "U1.5"\nwhy = "under 0.1 W"\n')
+    want("0.9.0 thermal_vias_waived", cw["outcome"] in ("done", "rejected") and not any(k[0] == "thermal-vias" for k in fw) and "waiver-unused" not in cw["warnings"],
+         f"a [[waiver]] for thermal-vias is read and takes the finding ({cw.get('code')} {sorted(fw)})", cw)
+    tv = sorted(k[1] for k in f if k[0] == "thermal-vias")
+    at = (f.get(("thermal-vias", "U1.5")) or {}).get("at")
+    want("0.9.0 thermal_vias", tv == ["U1.5", "U4.5", "U6.5"] and at is not None and "add_via" in (f[("thermal-vias", "U1.5")].get("fix") or ""),
+         f"bare thermal pads found on U1, on U4 at 37 degrees and on U6 on the bottom; U3's and U5's with a via, U7's split pad with a via in its gap, U2's tab and R9 are not ({tv}, at {at})", c)
+
     # source: badge carrier 0.7.0 (Gate 2 fab): a test pad left out of the CPL kept its paste. R1 is assembled, R2
     # is not; then R2 with [[paste]]-style no paste (its paste layer removed) is clean
     d, c, f = checked("m5_paste_unassembled", two, edit=lcsc("R1"))
@@ -1442,7 +1462,9 @@ def g_m5a():
     open(os.path.join(nd, "pcb.toml"), "w").write(re.sub(r'pcb = "[^"]+"', 'pcb = "0.1"', toml_new))
     st2 = P.pcb("status", "--project", nd, "--no-drc")
     want("m5a new", out_(n, "done") and all(os.path.exists(os.path.join(nd, f)) for f in n["data"]["files"]) and "AGENTS.md" in n["data"]["files"] and not os.path.exists(os.path.join(nd, "order"))
-         and n2.get("code") == "exists" and n3.get("code") == "config" and "pcb sync" in st["msg"] and "project.pcb" in json.dumps(st2),
+         and n2.get("code") == "exists" and n3.get("code") == "config" and "pcb sync" in st["msg"] and "project.pcb" in st2["msg"] and "pcb sync" in st2["msg"]
+         # 0.9.0: the workflow passes on a TAGS.tsv with no version yet (grep prints nothing and exits 1 under pipefail)
+         and "{ grep -v '^#' TAGS.tsv || [ $? -eq 1 ]; }" in open(os.path.join(nd, ".github", "workflows", "tag-and-release.yml")).read(),
          f"a project is written once, into an empty folder, under a valid name; status names the next step, and another pcb version is a problem ({P.slim(n)} {n2.get('code')} {n3.get('code')})", n, n2, n3, st, st2)
 
     # pcb check --fab: the read-back without a release. A 0.10 mm track is pcb check's own DRC finding and, with --fab,

@@ -1234,7 +1234,10 @@ fn status(proj: &str, no_drc: bool, work: &str) -> Result<Reply> {
     // a board the file names but that is not there is the file's problem, not a tool failure (review 8, 12)
     if !bp.exists() {
         let msg = format!("project.board: no file {}{}", bp.display(), if p.project.netlist.is_some() { "; pcb sync makes it from the netlist and [outline]" } else { "" });
-        return Ok(Reply { outcome: Outcome::Refused, error: Some(("config".into(), msg.clone())), written: None, warnings, human: format!("refused [config]: {msg}"), data: json!({ "file": path.display().to_string(), "problems": problems.iter().cloned().chain([msg]).collect::<Vec<_>>() }) });
+        // every problem in the message, not the missing board alone: 0.8.0 left a wrong version pin to the JSON
+        let all: Vec<String> = problems.iter().cloned().chain([msg]).collect();
+        let msg = all.join("; ");
+        return Ok(Reply { outcome: Outcome::Refused, error: Some(("config".into(), msg.clone())), written: None, warnings, human: format!("refused [config]: {msg}"), data: json!({ "file": path.display().to_string(), "problems": all }) });
     }
     let b = Board::load(&bp.to_string_lossy())?;
     warnings.extend(project::check_against(p, &b));

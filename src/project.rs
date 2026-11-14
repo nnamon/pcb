@@ -382,6 +382,9 @@ pub struct PartRule {
     /// all (`pcb sync` checks the netlist's pin names against these in place of the symbol's).
     #[serde(default)]
     pub pins: BTreeMap<String, String>,
+    /// A regulator's feedback reference voltage, from its datasheet (0.9.0): the `feedback` circuit check works
+    /// out the set point from it.
+    pub vref_v: Option<f64>,
 }
 
 #[derive(Debug, Deserialize, Serialize, Default)]
@@ -399,6 +402,9 @@ pub struct NetRule {
     /// or with `--prewire` and the router never rips or lays them; "power" and "signal" (the default) are the
     /// router's.
     pub class: Option<String>,
+    /// The rail's voltage (0.9.0), where its name gives none or another (`V5` held at 3.91 V): the `led-current`
+    /// and `feedback` circuit checks read it.
+    pub voltage_v: Option<f64>,
 }
 
 /// A part that must sit close to a pin: `pcb check` measures from the pin's pad to the part's nearest pad on the same
@@ -661,11 +667,17 @@ pub fn check(p: &Project) -> Vec<String> {
         }
     }
     for (n, r) in &p.nets {
-        for (k, v) in [("current_a", r.current_a), ("width_mm", r.width_mm), ("fill_grow_mm", r.fill_grow_mm)] {
+        for (k, v) in [("current_a", r.current_a), ("width_mm", r.width_mm), ("fill_grow_mm", r.fill_grow_mm), ("voltage_v", r.voltage_v)] {
             if let Some(v) = v
                 && !(v > 0.0 && v.is_finite()) {
                 e.push(format!("nets.{n}.{k} is {v}; it must be above 0"));
             }
+        }
+    }
+    for (code, r) in &p.parts {
+        if let Some(v) = r.vref_v
+            && !(v > 0.0 && v.is_finite()) {
+            e.push(format!("parts.{code}.vref_v is {v}; it must be above 0"));
         }
     }
     // every number a zone setting holds must be finite (review 13, 12)
@@ -868,9 +880,9 @@ pub fn check(p: &Project) -> Vec<String> {
         }
     }
     for w in &p.waiver {
-        if !matches!(w.check.as_str(), "drc" | "width-current" | "side" | "paste" | "testpoint" | "silk" | "ring" | "dfm" | "via-in-pad" | "paste-unassembled" | "cpl-bottom" | "edge-setting" | "near" | "edge" | "quality" | "silk-owner" | "erc" | "circuit" | "via-current") {
+        if !matches!(w.check.as_str(), "drc" | "width-current" | "side" | "paste" | "testpoint" | "silk" | "ring" | "dfm" | "via-in-pad" | "paste-unassembled" | "cpl-bottom" | "edge-setting" | "near" | "edge" | "quality" | "silk-owner" | "erc" | "circuit" | "via-current" | "thermal-vias") {
             // `spec` takes no waiver: a board the Economic service refuses is ordered with service = "standard"
-            e.push(format!("waiver {:?}: check is drc, width-current, side, paste, testpoint, silk, ring, dfm, via-in-pad, paste-unassembled, cpl-bottom, edge-setting, near, edge, quality, silk-owner, erc, circuit or via-current", w.item));
+            e.push(format!("waiver {:?}: check is drc, width-current, side, paste, testpoint, silk, ring, dfm, via-in-pad, paste-unassembled, cpl-bottom, edge-setting, near, edge, quality, silk-owner, erc, circuit, via-current or thermal-vias", w.item));
         }
         if w.item.trim().is_empty() || w.why.trim().is_empty() {
             e.push(format!("waiver {:?}: needs an item and a why", w.item));
