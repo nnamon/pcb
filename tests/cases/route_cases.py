@@ -355,6 +355,12 @@ if __name__ == "__main__":
                 new = [x for x in src.find_all("segment") if x.find("net").arg(1) == net and abs(x.nums("width")[0] - float(mm)) < 1e-6]
                 if not new:
                     results[name] = f"no {net} track at {mm} mm in the result"
+            if results[name] == "ok" and name == "staged_second_stage":
+                # review 21, 11: the staged report is both stages', and the runs off the first layer are in the data
+                st = d["data"]
+                runs = st.get("cross_runs_mm") or {}
+                if list(runs) != ["N"] or not runs["N"] > 0 or len(st.get("attempts", [])) < 1 or st["added_segments"] < 2:
+                    results[name] = f"the staged report must give N's run off the first layer and both stages' copper: {runs}, added {st.get('added_segments')}"
             if results[name] == "ok" and name == "staged_first_layer_enough":
                 p = subprocess.run([sys.executable, "-c", LAYER_PROBE, out], capture_output=True, text=True)
                 got_l = json.loads(p.stdout.strip().splitlines()[-1])

@@ -1480,7 +1480,112 @@ def g_m5a():
          and "silk-on-via" in c["warnings"] and not os.path.exists(os.path.join(d, "order")), f"--fab reports the read-back's findings and makes no release ({fabs}; without --fab {sorted(k for k in f0 if k[0] == 'fab')})", c, c0)
 
 
-for group in (g_golden, g_check, g_gate, g_stale, g_release, g_readback, g_paste_art, g_sample, g_m5a):
+def g_v010():
+    """pcb 0.10.0: the review findings left open at 0.9.0, each on a small board."""
+    VIA = ('def via(n, x, y, size=0.6, drill=0.3):\n    v = pcbnew.PCB_VIA(b); v.SetPosition(P(x, y)); v.SetWidth(mm(size)); v.SetDrill(mm(drill)); v.SetNet(net(n)); b.Add(v)\n')
+
+    def checked(name, code, toml="", edit=None):
+        d = F.synth(M3, name, VIA + code, toml_extra=toml)
+        if edit:
+            t = open(P.board(d)).read()
+            t2 = edit(t)
+            assert t2 != t, f"{name}: the board edit changed nothing"
+            open(P.board(d), "w").write(t2)
+        c = P.pcb("check", "--project", d, "--work", W(name + "_c"))
+        return d, c, {(f["check"], f["item"]): f for f in c["data"].get("findings", []) if not f["waived"]}
+
+    two = 'fp("R1", 10, 10, [("1", 0, 0, "A", 1.0, 1.0), ("2", 2, 0, "B", 1.0, 1.0)])\nfp("R2", 20, 10, [("1", 0, 0, "A", 1.0, 1.0), ("2", 2, 0, "B", 1.0, 1.0)])\ntrack("A", 10, 10, 10, 8, 0.25)\ntrack("A", 10, 8, 20, 8, 0.25)\ntrack("A", 20, 8, 20, 10, 0.25)\ntrack("B", 12, 10, 12, 12, 0.25)\ntrack("B", 12, 12, 22, 12, 0.25)\ntrack("B", 22, 12, 22, 10, 0.25)\n'
+
+    # source: review 24, 9. An outline with its top line missing: S1, bound to the top, was "15.00 mm outside the top
+    # edge". The finding is now the outline's, and no distance is given
+    gap = ('for s in list(b.GetDrawings()):\n    if s.GetLayer() == pcbnew.Edge_Cuts and s.GetStart().y == s.GetEnd().y and s.GetStart().y == P(0, 0).y: b.Remove(s)\n'
+           'fp("S1", 20, 15, [("1", 0, 0, None, 1.0, 1.0)])\n')
+    et = '\n[[edge]]\nside = "top"\nparts = ["S1"]\nmax_mm = 3.0\nwhy = "probe"\n'
+    d, c, f = checked("v010_open_outline", gap, toml=et)
+    d, c2, f2 = checked("v010_closed_outline", 'fp("S1", 20, 15, [("1", 0, 0, None, 1.0, 1.0)])\n', toml=et)
+    em = {k[1]: f[k]["message"] for k in f if k[0] == "edge"}
+    em2 = {k[1]: f2[k]["message"] for k in f2 if k[0] == "edge"}
+    want("r24 open_outline", sorted(em) == ["outline"] and "not closed" in em["outline"] and sorted(em2) == ["S1"] and "15.00 mm from the top edge" in em2["S1"],
+         f"an outline with a line missing is the finding, and nothing is measured against it; closed, S1 is 15 mm from the top ({em} {em2})", c, c2)
+
+    # source: review 21, 9. U1's 4 mm pad 3 carries no paste of its own: a 1 mm paste window lies on it. A via under
+    # the window is the pad's finding (it was `U1.`, the window's empty number); a via on the pad clear of the
+    # window is none, for no paste is printed on it
+    win = 'fp("U1", 10, 20, [("1", -4, 0, "A", 0.6, 0.6), ("2", 4, 0, "B", 0.6, 0.6), ("3", 0, 0, "G", 4.0, 4.0), ("", -1, -1, None, 1.0, 1.0)])\n'
+
+    def window(t):
+        # pad 3 without paste, the numberless pad paste alone, as pcb paste writes a window
+        i = t.index('(property "Reference" "U1"')
+        a = t.index('(pad "3"', i)
+        la = t.index("(layers", a)
+        t = t[:la] + re.sub(r'\(layers[^)]*\)', '(layers "F.Cu" "F.Mask")', t[la:], count=1)
+        w = t.index('(pad ""', i)
+        lw = t.index("(layers", w)
+        t = t[:lw] + re.sub(r'\(layers[^)]*\)', '(layers "F.Paste")', t[lw:], count=1)
+        return lcsc("U1", "C333")(t)
+    def window3(t):
+        # review 26, 5 and 14: the window numbered as its pad, and moved so its middle is 0.1 mm off the pad's edge
+        t = window(t)
+        i = t.index('(property "Reference" "U1"')
+        w = t.index('(pad ""', i)
+        a = t.index("(at", w)
+        return t[:w] + '(pad "3"' + t[w + 7:a] + re.sub(r"\(at [^)]*\)", "(at -2.1 -1)", t[a:], count=1)
+    d, c3, f3 = checked("v010_window_numbered", two + win + 'via("G", 8.2, 19)\n', edit=window3)
+    d, c, f = checked("v010_window_via", two + win + 'via("G", 9, 19)\nvia("G", 11.2, 21.2)\n', edit=window)
+    d, c2, f2 = checked("v010_window_clear", two + win + 'via("G", 11.2, 21.2)\n', edit=window)
+    vp = sorted(k[1] for k in f if k[0] == "via-in-pad")
+    one = f.get(("via-in-pad", "U1.3")) or {}
+    want("r26 window_numbered_off_centre", sorted(k[1] for k in f3 if k[0] == "via-in-pad") == ["U1.3"] and f3[("via-in-pad", "U1.3")]["count"] == 1,
+         f"a paste-only pad numbered 3 with its middle off pad 3 is still its window: the via under it on the pad is found ({sorted(k for k in f3 if k[0] == 'via-in-pad')})", c3)
+    want("r21 via_under_paste_window", vp == ["U1.3"] and one.get("count") == 1 and one.get("at") is not None and "move_via" in (one.get("fix") or "") and not any(k[0] == "via-in-pad" for k in f2),
+         f"a via under a paste window is found under the pad it lies on, once, with its place and fix; a via on the pad clear of the window is not ({vp} {one.get('count')} {sorted(k for k in f2 if k[0] == 'via-in-pad')})", c, c2)
+
+    # source: review 21, 14. Copper 0.15 mm from an unplated hole was judged only by the read-back; it is KiCad's
+    # finding in a plain pcb check now. The track's edge is 0.15 mm from H1's hole, then 0.25 mm
+    d, c, f = checked("v010_npth_near", two + 'fp("H1", 15, 8.775, [("", 0, 0, None, 1.0, 1.0, "npth")])\n')
+    d, c2, f2 = checked("v010_npth_clear", two + 'fp("H1", 15, 8.875, [("", 0, 0, None, 1.0, 1.0, "npth")])\n')
+    hc = [k for k in f if k[0] == "drc" and "hole_clearance" in k[1]]
+    want("r21 npth_copper", len(hc) == 1 and f[hc[0]].get("at") is not None and not [k for k in f2 if k[0] == "drc" and "hole_clearance" in k[1]],
+         f"a track 0.15 mm from an unplated hole is a hole_clearance finding with its place, one 0.25 mm away is not ({sorted(f)} {sorted(f2)})", c, c2)
+
+    # source: review 25, 10. A via beside a thermal pad with its ring on the pad carries the pad's heat: U1's via is
+    # 0.2 mm outside the 3 mm pad (its 0.3 mm ring reaches 0.1 mm onto it), U2's 0.4 mm outside touches nothing
+    ring = '[("1", -3, -3, "", 0.6, 0.6), ("2", 3, -3, "", 0.6, 0.6), ("3", 3, 3, "", 0.6, 0.6), ("4", -3, 3, "", 0.6, 0.6), ("5", 0, 0, "G", 3.0, 3.0)]'
+    d, c, f = checked("v010_thermal_ring", f'fp("U1", 6, 6, {ring})\nvia("G", 7.7, 6)\nfp("U2", 18, 6, {ring})\nvia("G", 19.9, 6)\n')
+    tv = sorted(k[1] for k in f if k[0] == "thermal-vias")
+    want("r25 thermal_ring", tv == ["U2.5"], f"a via whose ring is on the thermal pad counts, one clear of it does not ({tv})", c)
+
+    # source: review 26, 6 and 11. R2 joins U1 and U2, which sit either side of a 6 mm square cut-out: the place
+    # nearest both is inside the cut-out, where pcb place --suggest put it. With the outline's top line gone it refuses
+    hole = ('lp = [(14, 12), (20, 12), (20, 18), (14, 18)]\n'
+            'for i in range(4):\n    s = pcbnew.PCB_SHAPE(b); s.SetShape(pcbnew.SHAPE_T_SEGMENT); s.SetStart(P(*lp[i])); s.SetEnd(P(*lp[(i + 1) % 4])); s.SetLayer(pcbnew.Edge_Cuts); s.SetWidth(mm(0.05)); b.Add(s)\n'
+            'fp("U1", 12, 15, [("1", 0, 0, "A", 0.6, 0.6)])\nfp("U2", 22, 15, [("1", 0, 0, "B", 0.6, 0.6)])\nfp("R2", 60, 15, [("1", -0.5, 0, "A", 0.5, 0.5), ("2", 0.5, 0, "B", 0.5, 0.5)])\n')
+    d = F.synth(M3, "v010_suggest_cutout", hole)
+    sg = P.pcb("place", "--project", d, "--suggest")
+    r2 = next((x for x in sg["data"].get("suggested", []) if x["reference"] == "R2"), None)
+    # the centred frame's middle is (20, 15) on this 40 x 30 board, y up
+    bx, by = (r2["at"][0] + 20, 15 - r2["at"][1]) if r2 else (17, 15)
+    inside = 13.5 < bx < 20.5 and 11.5 < by < 18.5
+    d2 = F.synth(M3, "v010_suggest_open", 'for s in list(b.GetDrawings()):\n    if s.GetLayer() == pcbnew.Edge_Cuts and s.GetStart().y == s.GetEnd().y and s.GetStart().y == P(0, 0).y: b.Remove(s)\n' + hole)
+    so = P.pcb("place", "--project", d2, "--suggest")
+    want("r26 suggest_cutout", r2 is not None and not inside and 0 < bx < 40 and 0 < by < 30 and so.get("code") == "outline",
+         f"R2 is put on the board beside the cut-out, not in it ({r2 and r2['at']} -> board ({bx}, {by})); an outline with a gap is refused ({so.get('code')})", sg, so)
+
+    # source: review 24, 10. Paste drawn as text and as a curve in a footprint the CPL leaves out
+    drawn = ('f = b.FindFootprintByReference("R2")\nt = pcbnew.PCB_TEXT(f); t.SetText("X"); t.SetLayer(pcbnew.F_Paste); t.SetPosition(P(21, 14)); f.Add(t)\n'
+             's = pcbnew.PCB_SHAPE(f); s.SetShape(pcbnew.SHAPE_T_BEZIER); s.SetStart(P(20, 16)); s.SetBezierC1(P(20.5, 15)); s.SetBezierC2(P(21.5, 17)); s.SetEnd(P(22, 16)); s.SetLayer(pcbnew.F_Paste); s.SetWidth(mm(0.2)); f.Add(s)\n')
+
+    def strip_r2_paste(t):
+        i = t.index('(property "Reference" "R2"')
+        j = t.index("(pad ", i)
+        k = t.index("(embedded_fonts", j) if "(embedded_fonts" in t[j:] else len(t)
+        return lcsc("R1")(t[:j] + t[j:k].replace(' "F.Paste"', "", 2) + t[k:])
+    d, c, f = checked("v010_paste_text_curve", two + drawn, edit=strip_r2_paste)
+    dp = f.get(("paste-unassembled", "R2 drawn")) or {}
+    want("r24 paste_text_curve", dp.get("count") == 2 and ("paste-unassembled", "R2") not in f, f"a text and a curve on the paste layer of a part left out of the CPL are found ({sorted(k for k in f if k[0] == 'paste-unassembled')} {dp.get('count')})", c)
+
+
+for group in (g_golden, g_check, g_gate, g_stale, g_release, g_readback, g_paste_art, g_sample, g_m5a, g_v010):
     t0 = time.time()
     group()
     print(f"-- {group.__name__}: {time.time() - t0:.0f} s")

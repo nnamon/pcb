@@ -1,0 +1,86 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "urn:pcb:symbol",
+ "title": "pcb symbol output",
+ "allOf": [
+  {
+   "$ref": "urn:pcb:envelope"
+  }
+ ],
+ "properties": {
+  "schema": {
+   "const": "pcb/symbol/1"
+  }
+ },
+ "if": {
+  "properties": {
+   "outcome": {
+    "const": "done"
+   }
+  }
+ },
+ "then": {
+  "required": [
+   "written"
+  ],
+  "properties": {
+   "data": {
+    "type": "object",
+    "required": [
+     "written",
+     "symbols",
+     "fetched"
+    ],
+    "additionalProperties": false,
+    "properties": {
+     "written": {
+      "type": "string"
+     },
+     "fetched": {
+      "type": "integer"
+     },
+     "symbols": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "required": [
+        "lcsc",
+        "name",
+        "pins",
+        "units",
+        "renamed",
+        "footprint"
+       ],
+       "additionalProperties": false,
+       "properties": {
+        "lcsc": {
+         "type": "string"
+        },
+        "name": {
+         "type": "string"
+        },
+        "pins": {
+         "type": "integer",
+         "minimum": 1
+        },
+        "units": {
+         "type": "integer",
+         "minimum": 1
+        },
+        "renamed": {
+         "type": "array",
+         "items": {
+          "type": "string"
+         }
+        },
+        "footprint": {
+         "type": "string"
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ }
+}

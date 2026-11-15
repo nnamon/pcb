@@ -79,6 +79,12 @@ after_fixtures = true
 env = { PCB_M4_PROJECT = "{flow:paddle_keyer_m4}" }
 
 [[step]]
+id = "v010_cases"
+name = "0.10.0 cases: stock alternatives, symbol, place --suggest"
+run = ["tests/cases/v010_cases.py", "{pcb}", "{work}"]
+covers = ["parts", "symbol", "place"]
+
+[[step]]
 id = "route_cases"
 name = "route edge cases"
 run = ["tests/cases/route_cases.py", "{pcb}", "{jar}", "{work}"]

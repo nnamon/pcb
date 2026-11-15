@@ -137,6 +137,62 @@ pub struct Report {
     pub attempt_error: Option<String>,
     /// The kept run's Freerouting log (INFO, WARN and ERROR lines).
     pub freerouting_log: String,
+    /// With `--staged`, after stage 2: per net, the longest connected run (mm) stage 2 laid off the first layer.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub cross_runs_mm: BTreeMap<String, f64>,
+}
+
+/// True when a track is a piece of one that was there: both its ends lie on a track of its net and layer in
+/// `before`. `pcb route` cuts a kept track where new copper joins its middle, and the pieces are not new copper
+/// (review 21, 11).
+pub fn piece_of_existing(t: &crate::board::Track, before: &[crate::board::Track]) -> bool {
+    before.iter().any(|u| u.net == t.net && u.layer == t.layer && point_seg_dist((t.x0, t.y0), (u.x0, u.y0), (u.x1, u.y1)) < 1e-3 && point_seg_dist((t.x1, t.y1), (u.x0, u.y0), (u.x1, u.y1)) < 1e-3)
+}
+
+impl Report {
+    /// A staged run's report: this is stage 2's, `first` stage 1's. The counts are the two stages' together, the
+    /// DRC totals run from before stage 1 to after stage 2, and what stage 1 warned of is kept (review 21, 11:
+    /// stage 1's vias on pads and its counts were dropped).
+    pub fn after_stage(&mut self, first: &Report) {
+        self.ripped_segments += first.ripped_segments;
+        self.ripped_vias += first.ripped_vias;
+        self.added_segments += first.added_segments;
+        self.added_vias += first.added_vias;
+        self.dropped_outside += first.dropped_outside;
+        self.dropped_other_nets += first.dropped_other_nets;
+        self.dropped_duplicates += first.dropped_duplicates;
+        self.pruned_segments += first.pruned_segments;
+        self.split_tracks += first.split_tracks;
+        self.joins_outside_region += first.joins_outside_region;
+        self.seconds += first.seconds;
+        self.drc_total_before = first.drc_total_before;
+        for (n, c) in &first.nets_routed {
+            *self.nets_routed.entry(n.clone()).or_default() += c;
+        }
+        for (n, w) in &first.net_widths {
+            self.net_widths.entry(n.clone()).or_insert(*w);
+        }
+        fn union(into: &mut Vec<String>, from: &[String]) {
+            for x in from {
+                if !into.contains(x) {
+                    into.push(x.clone());
+                }
+            }
+        }
+        union(&mut self.vias_in_pads, &first.vias_in_pads);
+        union(&mut self.dropped_nets, &first.dropped_nets);
+        union(&mut self.declared_pinless_nets, &first.declared_pinless_nets);
+        union(&mut self.critical_kept, &first.critical_kept);
+        union(&mut self.fixed, &first.fixed);
+        self.prewired = first.prewired.clone();
+        // `attempts`, `attempt_used` and the Freerouting log are stage 2's own; a stage 1 run that failed is kept
+        if self.attempt_error.is_none() {
+            self.attempt_error = first.attempt_error.clone();
+        }
+        // a plane stage 1 left open or split and stage 2 did not mend is still so; stage 2's own lists say what
+        // is true of the board as written, so they stand
+        self.vias_in_pads.sort();
+    }
 }
 
 #[derive(Serialize, Clone)]
@@ -431,7 +487,7 @@ fn nets_turned(dsn: &str, turn: usize) -> Result<String> {
     let root = sexpr::parse(dsn)?;
     let Some(network) = root.find("network") else { return Ok(dsn.to_string()) };
     let nets: Vec<&sexpr::Node> = network.find_all("net").collect();
-    if nets.is_empty() || turn % nets.len() == 0 {
+    if nets.is_empty() || turn.is_multiple_of(nets.len()) {
         return Ok(dsn.to_string());
     }
     let mut e = Edits::default();
@@ -1343,9 +1399,9 @@ pub fn run(board_path: &str, out_path: &str, o: &Opts) -> Result<Report> {
     let mut chosen = 0;
     let mut g = finish(&text_of(&laids[0].1)?)?;
     if !g.regressions.is_empty() {
-        for k in 1..laids.len() {
+        for (k, laid) in laids.iter().enumerate().skip(1) {
             let rejected = g.written.clone();
-            let g2 = finish(&text_of(&laids[k].1)?)?;
+            let g2 = finish(&text_of(&laid.1)?)?;
             if g2.regressions.is_empty() {
                 crate::gate::remove_result(&rejected);
                 g = g2;
@@ -1435,14 +1491,11 @@ pub fn run(board_path: &str, out_path: &str, o: &Opts) -> Result<Report> {
     // vias this run laid on pasted SMD pads: the router may change layer at a pad it starts from (badge carrier 0.6.0)
     if let Ok(after) = Board::load(&dest) {
         let had: std::collections::BTreeSet<(i64, i64)> = b.vias.iter().map(|v| ((v.x * 1e4).round() as i64, (v.y * 1e4).round() as i64)).collect();
-        for v in after.vias.iter().filter(|v| !had.contains(&((v.x * 1e4).round() as i64, (v.y * 1e4).round() as i64))) {
-            for fp in &after.footprints {
-                for q in fp.pads.iter().filter(|q| q.kind == "smd" && q.layers.iter().any(|x| x.ends_with(".Paste"))) {
-                    let (lx, ly) = crate::board::rotate(v.x - q.x, v.y - q.y, -q.rot);
-                    if (lx.abs() - q.w / 2.0).max(0.0).hypot((ly.abs() - q.h / 2.0).max(0.0)) < v.drill / 2.0 - 1e-6 {
-                        rep.vias_in_pads.push(format!("{}.{}", fp.reference, q.number));
-                    }
-                }
+        let laid: Vec<&crate::board::Via> = after.vias.iter().filter(|v| !had.contains(&((v.x * 1e4).round() as i64, (v.y * 1e4).round() as i64))).collect();
+        for fp in &after.footprints {
+            // the geometry pcb check judges with (review 21, 9: this was a copy that knew rectangles only)
+            for (number, _) in crate::check::vias_on_paste(fp, &laid) {
+                rep.vias_in_pads.push(format!("{}.{number}", fp.reference));
             }
         }
         rep.vias_in_pads.sort();
@@ -1456,6 +1509,34 @@ pub fn run(board_path: &str, out_path: &str, o: &Opts) -> Result<Report> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_piece_of_a_split_track_is_not_new_copper() {
+        // source: review 21, 11 and review 26, 12. A 35 mm B.Cu track of N cut at 12 mm where new copper joins it
+        let trk = |x0: f64, x1: f64, y: f64, layer: &str, net: &str| crate::board::Track { x0, y0: y, x1, y1: y, width: 0.25, layer: layer.into(), net: net.into(), locked: false, uuid: None, span: (0, 0) };
+        let before = [trk(0.0, 35.0, 10.0, "B.Cu", "N")];
+        assert!(piece_of_existing(&trk(0.0, 12.0, 10.0, "B.Cu", "N"), &before));
+        assert!(piece_of_existing(&trk(12.0, 35.0, 10.0, "B.Cu", "N"), &before));
+        // new copper: off the old track's line, past its end, on another layer, of another net
+        assert!(!piece_of_existing(&trk(0.0, 12.0, 10.5, "B.Cu", "N"), &before));
+        assert!(!piece_of_existing(&trk(30.0, 40.0, 10.0, "B.Cu", "N"), &before));
+        assert!(!piece_of_existing(&trk(0.0, 12.0, 10.0, "In1.Cu", "N"), &before));
+        assert!(!piece_of_existing(&trk(0.0, 12.0, 10.0, "B.Cu", "M"), &before));
+    }
+
+    #[test]
+    fn a_staged_report_is_both_stages() {
+        // source: review 21, 11: stage 1's vias on pads and its counts were dropped from the staged report
+        let first = super::Report { added_segments: 10, added_vias: 2, ripped_segments: 4, drc_total_before: 7, drc_total_after: 5, vias_in_pads: vec!["U1.3".into()], dropped_nets: vec!["A".into()], nets_routed: [("N".to_string(), 3)].into(), prewired: vec!["p".into()], ..Default::default() };
+        let mut second = super::Report { added_segments: 5, added_vias: 1, drc_total_before: 5, drc_total_after: 5, vias_in_pads: vec!["C2.1".into(), "U1.3".into()], nets_routed: [("N".to_string(), 2), ("M".to_string(), 1)].into(), ..Default::default() };
+        second.after_stage(&first);
+        assert_eq!((second.added_segments, second.added_vias, second.ripped_segments), (15, 3, 4));
+        assert_eq!((second.drc_total_before, second.drc_total_after), (7, 5));
+        assert_eq!(second.vias_in_pads, ["C2.1", "U1.3"]);
+        assert_eq!(second.dropped_nets, ["A"]);
+        assert_eq!(second.nets_routed, [("M".to_string(), 1), ("N".to_string(), 5)].into());
+        assert_eq!(second.prewired, ["p"]);
+    }
+
     use super::*;
 
     const DSN: &str = "(pcb x\n  (network\n    (net A\n      (pins U1-1 U2-1)\n    )\n  )\n  (wiring\n    (wire (path F.Cu 300 0 0 10 0)(net A)(type fix))\n    (wire (path B.Cu 300 0 0 10 0)(net COIL)(type fix))\n    (via \"Via[0-3]\" 5 5 (net COIL)(type fix))\n  )\n)\n";

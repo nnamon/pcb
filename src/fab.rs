@@ -90,6 +90,7 @@ impl Fab {
 (rule "pcb fab: hole to hole, same net" (severity error) (condition "A.Net == B.Net && A.NetName != ''") (constraint hole_to_hole (min {}mm)))
 (rule "pcb fab: hole to hole, other nets" (severity error) (condition "A.Net != B.Net || A.NetName == ''") (constraint hole_to_hole (min {}mm)))
 (rule "pcb fab: copper to edge" (severity error) (constraint edge_clearance (min {}mm)))
+(rule "pcb fab: copper to unplated holes" (severity error) (condition "B.Type == 'Pad' && B.Pad_Type == 'NPTH, mechanical'") (constraint hole_clearance (min {}mm)))
 "#,
             l.track_mm,
             l.gap_mm,
@@ -97,7 +98,8 @@ impl Fab {
             l.via_pad_mm,
             l.hole_hole_same_net_mm,
             l.hole_hole_mm,
-            l.cu_edge_mm
+            l.cu_edge_mm,
+            l.npth_copper_mm
         );
         if let (Some(v), Some(c)) = (l.inner_hole_via_mm, l.inner_hole_comp_mm) {
             s += &format!(
@@ -131,6 +133,8 @@ mod tests {
             assert!(n.contains(&format!("{}layer", f.layers)), "{n}");
             assert_eq!(f.limits.inner_hole_via_mm.is_some(), f.layers > 2, "{n}");
             assert!(f.kicad_rules().contains("edge_clearance (min 0.3mm)") && f.kicad_rules().contains("hole_to_hole (min 0.254mm)"), "{n}");
+            // review 21, 14: copper to an unplated hole had no KiCad rule, so only the read-back judged it
+            assert!(f.kicad_rules().contains("'NPTH, mechanical'\") (constraint hole_clearance (min 0.2mm))"), "{n}");
         }
     }
 

@@ -10,7 +10,7 @@ Every `pcb` error and warning carries one of these codes (see `src/contract.rs` 
 | `refused` | refused | The input has something the command does not handle; the message names it | Change the input, or extend the command with a test |
 | `kicad-format` | refused | The board file is not in KiCad 10's format (version 20260206): older, or from a newer KiCad | Older: convert a copy with `kicad-cli pcb upgrade <file>` and check it in KiCad. Newer: test pcb on that KiCad first |
 | `drc-truncated` | refused | KiCad listed only its first 199 (clearance: 499) violations of a type, so the DRC is incomplete and changes from run to run | Fix the design rules or the board until every type is under the limit. A type the design means to break (silk_over_copper under artwork) can be set to `ignore` in the board's `.kicad_pro` (`board.design_settings.rule_severities`); `pcb check` keeps the fab's own kinds as errors |
-| `exists` | refused | `pcb init` would overwrite a project file, or `pcb release` was given a folder that is not empty | Edit the existing pcb.toml, or move it aside; release into a new folder |
+| `exists` | refused | `pcb init` would overwrite a project file, `pcb release` was given a folder that is not empty, or `pcb symbol` was given a file that is not a symbol library | Edit the existing pcb.toml, or move it aside; release into a new folder; name another library with `--out` |
 | `config` | refused | pcb.toml does not parse, has an unknown key or another schema, or has values that are wrong (each named in `data.problems` for `pcb status`) | Fix the keys the message names |
 | `edit-op` | refused | An edit operation is malformed: not JSON, an unknown operation or field, a missing value, a point off the board, or two operations on one item | Fix the operation the message names |
 | `edit-no-target` | refused | No item, or more than one, where an operation points | Check the position with `pcb info --net`, or name the item by uuid |
@@ -50,7 +50,9 @@ Every `pcb` error and warning carries one of these codes (see `src/contract.rs` 
 | `off-board` | refused | `pcb place`: a pad's centre would be outside the outline | Change the place |
 | `keepout` | refused | `pcb place`: a part's pads would fall in a `[[keepout]]` that forbids footprints | Change the place or the keep-out |
 | `plated-pad` | refused | `pcb place`: a part would cover a plated through-hole pad of a part on the other side | Move one of them |
-| `parts-cache` | refused | `pcb sync` or `pcb parts`: a part's EasyEDA data is missing from `parts/` or does not convert | Run `pcb parts --live` |
+| `parts-cache` | refused | `pcb sync`, `pcb parts` or `pcb symbol`: a part's EasyEDA data is missing from `parts/` or does not convert | Run `pcb parts --live`, or `pcb symbol CODE --live` |
+| `outline` | refused | `pcb place --suggest`: the board has no outline, or one with a gap, so there is no inside to place parts in | Draw the outline, or run `pcb sync` to make the board from `[outline]` |
+| `symbol` | failed | `pcb symbol`: the symbol it made has another number of pins than the part's pin map | Report the part's LCSC code; draw that symbol by hand |
 | `network` | failed | `pcb parts --live` could not reach EasyEDA or JLCPCB, or the reply was not a part | Retry; check the LCSC code |
 | `pdf` | failed | `pcb drawing` could not write the PDF | Report it with the SVG sheets |
 | `kicad-cli` | failed | kicad-cli could not export the schematic's netlist or run its ERC | Open the schematic in KiCad 10 and check it loads |
@@ -88,6 +90,8 @@ Every `pcb` error and warning carries one of these codes (see `src/contract.rs` 
 | `join-outside-region` | route | The router joined tracks wholly outside the region in their middle; they were left unsplit |
 | `unplaced` | sync, place | Parts added beside the board, or with no `[[place]]` and off the board |
 | `ripped` | place | Tracks and vias on a moved part's pads were removed; route those nets again |
+| `unsuggested` | place --suggest | Parts it found no place for: connected only to ground and poured nets, or with no room within 20 mm of the pads they connect to. Place them by hand |
+| `symbol-partial` | symbol | A symbol was written without some of JLCPCB's drawing (curves), with pins off KiCad's 1.27 mm grid, or with a pin whose direction was taken from its rotation because JLCPCB's symbol draws no line for it; the pins and names are complete. Tidy it in KiCad's symbol editor |
 | `buy-ahead` | parts, release | A part's JLCPCB stock is under 20 times the order's need, or under 1000 |
 | `extended-parts` | parts, release | Extended parts that are not Preferred, each a loading fee, listed; Preferred Extended parts carry none and are named after them |
 | `parts-stale` | parts, release | JLCPCB data in the cache is over 30 days old |

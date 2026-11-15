@@ -1318,6 +1318,15 @@ loop = [x for x in f if x["check"] == "quality" and x["item"] == "decap-loop U1 
 # the supply side is 2 + span + 2 mm of track and two vias of 1.6 mm; the ground side 2 + span + 2 mm
 expect = (4 + geo["span"] + 3.2) + (4 + geo["gspan"])
 want("check: the decoupling loop is the copper there and back, over the project's limit", len(loop) == 1 and f"{expect:.2f}".rstrip("0").rstrip(".") in loop[0]["message"], (loop, expect))
+# a waiver takes one via's finding and leaves the other (review 23, 15: no case had a via-current waiver)
+tp = os.path.join(d, "pcb.toml")
+t0 = open(tp).read()
+if vc:
+    open(tp, "a").write(f'\n[[waiver]]\ncheck = "via-current"\nitem = "{vc[0]["item"]}"\nwhy = "probe"\n')
+    cw = P("check", "--project", d, "--work", os.path.join(d, "wcw"))
+    vw = [x for x in (cw.get("data") or {}).get("findings") or [] if x["check"] == "via-current"]
+    want("check: a [[waiver]] takes one via-current finding and leaves the other", sorted(bool(x["waived"]) for x in vw) == [False, True] and [x["item"] for x in vw if x["waived"]] == [vc[0]["item"]], vw)
+    open(tp, "w").write(t0)
 pcbnew_run(os.path.join(d, "board.kicad_pcb"), COPPER, "more")
 toml_sub(d, "max_decap_loop_mm = 10", "max_decap_loop_mm = 100")
 c = P("check", "--project", d, "--work", os.path.join(d, "wc2"))
@@ -1344,6 +1353,21 @@ else:
     c = chk(d, os.path.join(d, "wc"))
     e = [x for x in c["data"]["findings"] if x["check"] == "erc"]
     want("check: a pin left open in the schematic is an erc finding", [x["item"] for x in e] == ["pin_not_connected"] and "on sheet" in e[0]["message"] and out(c, "rejected"), (e, c["unwaived"]))
+
+    # KiCad's warnings (review 22, 16: untested). A second name on BZ_POS's net is a warning KiCad gives and pcb
+    # raises to a finding; a wire joined to nothing is KiCad's error; the other warnings are listed in one warning
+    d = full("erc_warnings")
+    sch = os.path.join(d, "schematic", "paddle-keyer.kicad_sch")
+    t = open(sch).read()
+    mk = re.search(r'\n  \(global_label "([^"]+)" \(shape passive\) \(at ([-\d.]+) ([-\d.]+) 180\)', t)
+    extra = (f'  (global_label "ZZ_OTHER" (shape passive) (at {mk.group(2)} {mk.group(3)} 180) (effects (font (size 1.27 1.27)) (justify right)) (uuid 00000000-0000-4000-8000-00000000aa01))\n'
+             '  (wire (pts (xy 700 700) (xy 710 700)) (stroke (width 0) (type default)) (uuid 00000000-0000-4000-8000-00000000aa02))\n')
+    i = t.index("  (sheet_instances")
+    open(sch, "w").write(t[:i] + extra + t[i:])
+    c = chk(d, os.path.join(d, "wc"))
+    e = {x["item"]: x for x in c["data"]["findings"] if x["check"] == "erc"}
+    ew = [w["message"] for w in c.get("warnings", []) if w["code"] == "erc-warnings"]
+    want("check: two names on one net is an erc finding though KiCad calls it a warning; other warnings are listed once", sorted(e) == ["multiple_net_names", "wire_dangling"] and len(ew) == 1 and "unconnected_wire_endpoint 2" in ew[0] and "multiple_net_names" not in ew[0] and "lib_symbol_issues" not in ew[0], (sorted(e), ew))
 
 if skipped:
     print(f"skipped {len(skipped)} groups: set PCB_M4_PROJECT to the paddle_keyer_m4 fixture flow's project folder")

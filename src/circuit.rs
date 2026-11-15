@@ -345,7 +345,27 @@ pub fn run(n: &Netlist, stated: &Stated) -> Vec<Fault> {
         // in the LED's path. A resistor elsewhere on ground or the rail says nothing.
         let led = is(r, &["LED"]) || is(r, &["D"]) && (tokens(&c.value).iter().any(|t| t == "LED") || tokens(&c.footprint).iter().any(|t| t.starts_with("LED")));
         if led && ps.len() == 2 && ps.iter().all(|q| !single(q.3)) {
-            let limited = ps.iter().any(|q| !is_ground(q.3) && !is_rail(q.3) && on(q.3).iter().any(|(o, _)| is(o, &["R", "RN"])));
+            // a resistor on a terminal, or further along a string of LEDs and diodes in series with it: one
+            // resistor limits them all (0.10.0; the second and third LED of a string were reported). In series
+            // means the net between two of them holds their two pins and nothing else: a second LED or a diode
+            // branching off the terminal is another path, and its resistor is not this LED's (review 26, 4)
+            let mut seen: BTreeSet<&str> = BTreeSet::new();
+            let mut todo: Vec<&str> = ps.iter().map(|q| q.3).filter(|x| !is_ground(x) && !is_rail(x)).collect();
+            let mut limited = false;
+            while let Some(net) = todo.pop() {
+                if !seen.insert(net) {
+                    continue;
+                }
+                if on(net).iter().any(|(o, _)| is(o, &["R", "RN"])) {
+                    limited = true;
+                    break;
+                }
+                if on(net).len() == 2 {
+                    for (o, _) in on(net).iter().filter(|(o, _)| !ps.iter().any(|q| q.3 == net) || *o != r).filter(|(o, _)| is(o, &["D", "LED"]) && pins.get(o).is_some_and(|v| v.len() == 2)) {
+                        todo.extend(other_nets(o, net).into_iter().filter(|x| !is_ground(x) && !is_rail(x)));
+                    }
+                }
+            }
             if !limited {
                 add("led-resistor", r, "", format!("LED {r} has no resistor in series on either terminal ({} and {}); add one, or waive it if a constant-current driver feeds it", ps[0].3, ps[1].3));
             }
@@ -405,11 +425,16 @@ pub fn run(n: &Netlist, stated: &Stated) -> Vec<Fault> {
             let w = pin_words(q.1);
             let name = if q.1.is_empty() { q.0 } else { q.1 };
             // an enable left to float: nothing on its net, or only capacitors and test points
+            // `ON/OFF` is one name for an enable; `SYNC` and `RT` share a pin with one on some regulators
+            const ENABLES: [&str; 12] = ["EN", "NEN", "ENB", "ENA", "ENABLE", "SHDN", "NSHDN", "SHUTDOWN", "CE", "STBY", "NSTBY", "STANDBY"];
             let enable = !w.is_empty()
-                && w.iter().any(|x| matches!(x.as_str(), "EN" | "NEN" | "ENB" | "ENABLE" | "SHDN" | "NSHDN" | "SHUTDOWN" | "CE"))
-                && w.iter().all(|x| matches!(x.as_str(), "EN" | "NEN" | "ENB" | "ENABLE" | "SHDN" | "NSHDN" | "SHUTDOWN" | "CE" | "CHIP" | "UVLO" | "N" | "B"));
-            if enable && !is_ground(q.3) && !is_rail(q.3) && on(q.3).iter().all(|(o, p)| (*o == r && *p == q.0) || is(o, &["C", "TP"])) {
-                let what = if single(q.3) { "is connected to nothing".to_string() } else { format!("has only capacitors and test points on {}", q.3) };
+                && ((w.iter().any(|x| ENABLES.contains(&x.as_str())) && w.iter().all(|x| ENABLES.contains(&x.as_str()) || matches!(x.as_str(), "CHIP" | "UVLO" | "N" | "B" | "SYNC" | "RT")))
+                    || w.iter().filter(|x| x.as_str() != "N").map(|x| x.as_str()).collect::<Vec<_>>() == ["ON", "OFF"]);
+            // a part marked DNP is not on the board: a pull-up left unfitted holds nothing (review 25, 7)
+            let unfitted = |o: &str| comp.get(o).is_some_and(|x| x.flags().contains(&"dnp"));
+            if enable && !is_ground(q.3) && !is_rail(q.3) && on(q.3).iter().all(|(o, p)| (*o == r && *p == q.0) || is(o, &["C", "TP"]) || unfitted(o)) {
+                let dnp: Vec<&str> = on(q.3).iter().filter(|(o, _)| *o != r && !is(o, &["C", "TP"]) && unfitted(o)).map(|(o, _)| *o).collect();
+                let what = if single(q.3) { "is connected to nothing".to_string() } else if dnp.is_empty() { format!("has only capacitors and test points on {}", q.3) } else { format!("has nothing fitted on {} to hold it ({} not fitted)", q.3, dnp.join(", ")) };
                 add("enable-floating", r, name, format!("{r}'s enable pin {name} {what}; tie it to its supply or to ground, through a resistor if something drives it later, or waive it with the datasheet's pull-up or pull-down"));
             }
 
@@ -450,7 +475,7 @@ pub fn run(n: &Netlist, stated: &Stated) -> Vec<Fault> {
             let Some(want) = volts(out) else { continue };
             let ratio = if low.is_empty() { 1.0 } else { 1.0 + parallel(&high) / parallel(&low) };
             let divider = if low.is_empty() { format!("{} and no resistor to ground", names(&high)) } else { format!("{} over {}", names(&high), names(&low)) };
-            match c.lcsc().and_then(|code| stated.vref.get(&code).copied()) {
+            match c.lcsc().and_then(|code| stated.vref.iter().find(|(k, _)| k.eq_ignore_ascii_case(&code)).map(|(_, v)| *v)) {
                 Some(vref) => {
                     let sets = vref * ratio;
                     if (sets - want).abs() > want * FEEDBACK_TOL {
@@ -696,8 +721,14 @@ mod tests {
             &[("D1", "LED"), ("D2", "LED"), ("D3", "LED"), ("R1", "390")],
             &[("+12V", &[("R1", "1", "", "passive")]), ("A", &[("R1", "2", "", "passive"), ("D1", "2", "A", "passive")]), ("B", &[("D1", "1", "K", "passive"), ("D2", "2", "A", "passive")]), ("C", &[("D2", "1", "K", "passive"), ("D3", "2", "A", "passive")]), ("GND", &[("D3", "1", "K", "passive")])],
         );
-        // the older led-resistor rule reports D2 and D3, whose own terminals have no resistor: it does not follow a string
-        assert!(!items(&string).iter().any(|i| i.starts_with("led-current")), "{:?}", items(&string));
+        // one resistor limits the whole string: neither rule reports it (0.10.0: led-resistor reported D2 and D3)
+        assert!(items(&string).is_empty(), "{:?}", items(&string));
+        // a string with no resistor anywhere: every LED of it is reported
+        let bare = nl(&[("D1", "LED"), ("D2", "LED"), ("U1", "DRV")], &[("IO", &[("U1", "1", "OUT", "output"), ("D1", "2", "A", "passive")]), ("B", &[("D1", "1", "K", "passive"), ("D2", "2", "A", "passive")]), ("GND", &[("D2", "1", "K", "passive"), ("U1", "2", "GND", "passive")])]);
+        assert_eq!(items(&bare), ["led-resistor D1", "led-resistor D2"]);
+        // review 26, 4: D1 from a pin to ground with no resistor; D2 beside it has its own, which is not D1's
+        let branch = nl(&[("D1", "LED"), ("D2", "LED"), ("R1", "330"), ("U1", "MCU")], &[("IO", &[("U1", "1", "PA1", "bidirectional"), ("D1", "2", "A", "passive"), ("D2", "2", "A", "passive")]), ("M", &[("D2", "1", "K", "passive"), ("R1", "1", "", "passive")]), ("GND", &[("D1", "1", "K", "passive"), ("R1", "2", "", "passive"), ("U1", "2", "GND", "passive")])]);
+        assert_eq!(items(&branch), ["led-resistor D1"]);
         let between = nl(&[("D1", "LED"), ("R1", "47"), ("C1", "1u"), ("C2", "1u")], &[("+5V", &[("R1", "1", "", "passive"), ("C1", "1", "", "passive")]), ("A", &[("R1", "2", "", "passive"), ("D1", "2", "A", "passive")]), ("+3V3", &[("D1", "1", "K", "passive"), ("C2", "1", "", "passive")]), ("GND", &[("C1", "2", "", "passive"), ("C2", "2", "", "passive")])]);
         assert!(items(&between).is_empty(), "{:?}", items(&between));
         // no rail with a voltage in the path: not judged
@@ -714,16 +745,21 @@ mod tests {
         let cap_only = nl(&[("U1", "LDO"), ("C1", "1u"), ("C2", "1u"), ("R1", "10k"), ("TP1", "tp")], &[("EN", &[("U1", "3", "~{SHDN}", "input"), ("C2", "1", "", "passive"), ("TP1", "1", "", "passive")]), rail, gnd]);
         assert_eq!(items(&cap_only), ["enable-floating U1 ~{SHDN}"]);
         // review 25, 7: active-low spellings
-        for name in ["nEN", "EN_N", "SHDN_N", "ENB", "~{EN}", "EN/UVLO", "CHIP_EN", "CE#"] {
+        // and, at 0.10.0, the names review 25 left open
+        for name in ["nEN", "EN_N", "SHDN_N", "ENB", "~{EN}", "EN/UVLO", "CHIP_EN", "CE#", "ENA", "ON/OFF", "~{ON/OFF}", "STBY", "EN/SYNC", "SHDN/RT", "EN1"] {
             let n = nl(&[("U1", "LDO"), ("C1", "1u"), ("C2", "1u"), ("R1", "10k")], &[("unconnected-(U1-Pad3)", &[("U1", "3", name, "input+no_connect")]), rail, gnd]);
             assert_eq!(items(&n).len(), 1, "{name}");
         }
-        for name in ["LED_EN", "SCEN", "PWR_EN", "XSHUT", "EN/SYNC"] {
+        for name in ["LED_EN", "SCEN", "PWR_EN", "XSHUT", "ON", "OFF", "ENABLE_LED", "SYNC", "RT"] {
             let n = nl(&[("U1", "LDO"), ("C1", "1u"), ("C2", "1u"), ("R1", "10k")], &[("unconnected-(U1-Pad3)", &[("U1", "3", name, "input+no_connect")]), rail, gnd]);
             assert!(items(&n).is_empty(), "{name}");
         }
         let pulled = nl(&[("U1", "LDO"), ("C1", "1u"), ("C2", "1u"), ("R1", "10k")], &[("EN", &[("U1", "3", "EN", "input"), ("R1", "2", "", "passive")]), rail, gnd]);
         assert!(items(&pulled).is_empty(), "{:?}", items(&pulled));
+        // the pull-up marked DNP is not on the board (review 25, 7)
+        let mut option = pulled.clone();
+        option.comps.iter_mut().find(|c| c.reference == "R1").unwrap().fields.insert("dnp".into(), String::new());
+        assert_eq!(items(&option), ["enable-floating U1 EN"]);
         // tied to the rail; a pin that is an enable among other things; an output named EN
         let tied = nl(&[("U1", "LDO"), ("U2", "MCU"), ("C1", "1u"), ("C2", "1u"), ("R1", "10k")], &[("+3V3", &[("U1", "5", "VOUT", "power_out"), ("U1", "3", "EN", "input"), ("C1", "1", "", "passive"), ("R1", "1", "", "passive")]), ("unconnected-(U2-Pad1)", &[("U2", "1", "GPIO4/EN", "bidirectional+no_connect")]), ("unconnected-(U2-Pad2)", &[("U2", "2", "EN", "output+no_connect")]), ("unconnected-(U2-Pad3)", &[("U2", "3", "RUN_26", "passive")]), gnd]);
         assert!(items(&tied).is_empty(), "{:?}", items(&tied));
@@ -747,6 +783,8 @@ mod tests {
         // the reference stated: 3.91 V is not 5 V, and is the 3.91 V the project says the rail is
         let vref = Stated { vref: [("C1".to_string(), 0.5)].into(), ..Default::default() };
         assert_eq!(of(&board("150k", "22k", "V5"), &vref), ["feedback U1 FB_4"]);
+        // the code as pcb.toml writes it, whatever its case (review 25, 9)
+        assert_eq!(of(&board("150k", "22k", "V5"), &Stated { vref: [("c1".to_string(), 0.5)].into(), ..Default::default() }), ["feedback U1 FB_4"]);
         let both = Stated { vref: [("C1".to_string(), 0.5)].into(), volts: [("V5".to_string(), 3.91)].into() };
         assert!(of(&board("150k", "22k", "V5"), &both).is_empty());
         assert!(of(&board("180k", "20k", "V5"), &vref).is_empty());

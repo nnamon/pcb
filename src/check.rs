@@ -216,20 +216,37 @@ fn edge_ahead(outline: &[crate::board::Segment], side: &str, x: f64, y: f64) -> 
     }
 }
 
+/// An end of an outline segment that no other segment's end meets, when there is one: the outline is then not
+/// closed. Ends within 0.01 mm meet, as KiCad 10.0.8 takes them: it reports no `invalid_outline` for a corner gap
+/// of 0.009 mm and does for 0.02 mm (review 26, 13).
+pub fn open_outline_end(outline: &[crate::board::Segment]) -> Option<(f64, f64)> {
+    let ends: Vec<(f64, f64)> = outline.iter().filter(|s| (s.x0 - s.x1).hypot(s.y0 - s.y1) > 1e-9).flat_map(|s| [(s.x0, s.y0), (s.x1, s.y1)]).collect();
+    ends.iter().enumerate().find(|(i, e)| !ends.iter().enumerate().any(|(k, o)| k != *i && (e.0 - o.0).hypot(e.1 - o.1) <= 0.01 + 1e-9)).map(|(_, e)| *e)
+}
+
 /// Points over a KiCad text's ink, at most 0.1 mm apart along it and across 0.8 of its height, and the text's
 /// middle: `at` its anchor, `angle` as the file has it, `width` and `height` in mm, `justify` the words of its
-/// `(justify …)`. KiCad draws a text upright (its angle brought into -90 to 90 degrees); a left- or right-justified
-/// text runs from its anchor, and a mirrored one the other way. Measured on KiCad 10.0.8 (footprints at 0, 90, 30
-/// and 200 degrees, front and back). Not told apart: a text with "keep upright" off, which can run the other way,
-/// and a top- or bottom-justified text, whose middle is half its height from where this puts it (review 24, 11).
-fn text_points(at: (f64, f64), angle: f64, width: f64, height: f64, justify: &[&str]) -> ((f64, f64), Vec<(f64, f64)>) {
-    let mut a = angle.rem_euclid(180.0);
-    if a > 90.0 {
-        a -= 180.0;
+/// `(justify …)`, `upright` false when the text has "keep upright" off (`(unlocked yes)` in the file). KiCad draws
+/// an upright text with its angle brought into -90 to 90 degrees, and one with keep upright off at its own angle.
+/// A left- or right-justified text runs from its anchor, a mirrored one the other way; a top-justified text hangs
+/// below its anchor and a bottom-justified one stands on it, the middle 0.622 of the height away. Measured on
+/// KiCad 10.0.8 against pcbnew's text box: 392 designators over both sides, footprints at 0, 30, 90 and 200
+/// degrees, text at 0, 45, 90, 180, 200 and 270, every justification, keep upright on and off, 0.6 mm text
+/// (`tests/bench/text_middle.py`); the middle is within 0.26 mm, and further off for text over 1 mm, whose width
+/// is taken as one letter width per letter (review 24, 11: vertical justification was 0.61 mm off and a text with keep upright off 4.08 mm).
+fn text_points(at: (f64, f64), angle: f64, width: f64, height: f64, justify: &[&str], upright: bool) -> ((f64, f64), Vec<(f64, f64)>) {
+    let mut a = angle.rem_euclid(360.0);
+    if upright {
+        a = angle.rem_euclid(180.0);
+        if a > 90.0 {
+            a -= 180.0;
+        }
     }
     let (ux, uy) = (a.to_radians().cos(), -a.to_radians().sin());
     let side = if justify.contains(&"left") { 1.0 } else if justify.contains(&"right") { -1.0 } else { 0.0 } * if justify.contains(&"mirror") { -1.0 } else { 1.0 };
-    let mid = (at.0 + side * ux * width / 2.0, at.1 + side * uy * width / 2.0);
+    let vert = if justify.contains(&"top") { 1.0 } else if justify.contains(&"bottom") { -1.0 } else { 0.0 } * 0.622 * height;
+    // (-uy, ux) is the text's own downward direction on the board
+    let mid = (at.0 + side * ux * width / 2.0 - vert * uy, at.1 + side * uy * width / 2.0 + vert * ux);
     // 0.1 mm apart, so no pad JLCPCB makes falls between two points (review 24, 12: a 0.3 x 0.25 mm pad did
     // between rows 0.4 mm apart); capped for a text of absurd size
     let n = ((width / 0.1).ceil() as usize).clamp(1, 600);
@@ -265,6 +282,34 @@ fn pad_gap(p: &crate::board::Pad, q: (f64, f64)) -> f64 {
         Some((x0, y0, x1, y1)) => body.min(rect(x0, y0, x1, y1)),
         None => body,
     }
+}
+
+/// The pads of a footprint that carry paste and have a via's hole in it, each with the number of such vias. A pad
+/// carries paste on its own layers, or through paste windows: pads with paste and no copper, whatever their number,
+/// lying on it. With windows, a via counts when its hole is on the copper pad and under a window, and it is the
+/// copper pad's (review 21, 9: such a via was reported as `W1.`, under the window's empty number; review 26, 5 and
+/// 14: a window numbered as its pad, or with its middle off the pad, was not seen). `pcb check` and `pcb route`
+/// both judge with this.
+pub fn vias_on_paste(fp: &crate::board::Footprint, vias: &[&crate::board::Via]) -> Vec<(String, usize)> {
+    let windows: Vec<&crate::board::Pad> = fp.pads.iter().filter(|q| q.layers.iter().any(|x| x.ends_with(".Paste")) && !q.layers.iter().any(|x| x.ends_with(".Cu"))).collect();
+    let mut out: Vec<(String, usize)> = vec![];
+    for q in fp.pads.iter().filter(|q| q.kind == "smd" && q.layers.iter().any(|x| x.ends_with(".Cu"))) {
+        let on = if q.layers.iter().any(|x| x == "B.Cu") { "B.Cu" } else { "F.Cu" };
+        let own = q.layers.iter().any(|x| x.ends_with(".Paste"));
+        let side = if on == "B.Cu" { "B.Paste" } else { "F.Paste" };
+        let n = vias.iter().filter(|v| {
+            let r = v.drill / 2.0 - 1e-6;
+            v.layers.iter().any(|x| x == on) && pad_gap(q, (v.x, v.y)) < r && (own || windows.iter().any(|w| w.layers.iter().any(|x| x == side) && pad_gap(w, (v.x, v.y)) < r))
+        }).count();
+        if n > 0 {
+            // several pads of one number (a split pad) are one item
+            match out.iter_mut().find(|(num, _)| num == &q.number) {
+                Some(e) => e.1 += n,
+                None => out.push((q.number.clone(), n)),
+            }
+        }
+    }
+    out
 }
 
 /// `pcb check`: see the module documentation.
@@ -367,10 +412,10 @@ pub fn run_with(l: &Loaded, work: &Path, fab_read_back: bool) -> Result<Report> 
         let nl = crate::netlist::load(&path, &work.join("netlist"))?;
         // a stated voltage or reference that names nothing in the netlist changes nothing, silently (review 25, 9)
         let unmatched: Vec<String> = p.nets.iter().filter(|(n, r)| r.voltage_v.is_some() && !nl.nets.iter().any(|x| &x.name == *n)).map(|(n, _)| format!("[nets.{n:?}] voltage_v"))
-            .chain(p.parts.iter().filter(|(code, r)| r.vref_v.is_some() && !nl.comps.iter().any(|c| c.lcsc().as_deref() == Some(code.as_str()))).map(|(code, _)| format!("[parts.{code}] vref_v")))
+            .chain(p.parts.iter().filter(|(code, r)| r.vref_v.is_some() && !nl.comps.iter().any(|c| c.lcsc().is_some_and(|x| x.eq_ignore_ascii_case(code)))).map(|(code, _)| format!("[parts.{code}] vref_v")))
             .collect();
         if !unmatched.is_empty() {
-            stated_warning = Some(crate::contract::warn("stated-unmatched", format!("{} name(s) no net or part of the netlist, so the circuit checks do not read them; a net is named in full (`/sheet/NET`) and an LCSC code as the schematic writes it", unmatched.join(", "))));
+            stated_warning = Some(crate::contract::warn("stated-unmatched", format!("{} name(s) no net or part of the netlist, so the circuit checks do not read them; a net is named in full (`/sheet/NET`)", unmatched.join(", "))));
         }
         let stated = crate::circuit::Stated { volts: p.nets.iter().filter_map(|(n, r)| Some((n.clone(), r.voltage_v?))).collect(), vref: p.parts.iter().filter_map(|(code, r)| Some((code.clone(), r.vref_v?))).collect() };
         for c in crate::circuit::run(&nl, &stated) {
@@ -450,6 +495,7 @@ pub fn run_with(l: &Loaded, work: &Path, fab_read_back: bool) -> Result<Report> 
         // review 24, 10)
         drawn_paste.push(node.items().iter().filter(|g| g.head().is_some_and(|h| h.starts_with("fp_")) && g.find("layer").and_then(|l| l.arg(1)).is_some_and(|l| (l == "F.Paste" && sides.iter().any(|s| s == "top")) || (l == "B.Paste" && sides.iter().any(|s| s == "bottom")))).count());
     }
+    let all_vias: Vec<&crate::board::Via> = b.vias.iter().collect();
     // a board with no assembled part gets no stencil
     let stencil = is_assembled.iter().any(|a| *a);
     for ((fp, assembled), drawn) in b.footprints.iter().zip(is_assembled).zip(drawn_paste) {
@@ -472,12 +518,8 @@ pub fn run_with(l: &Loaded, work: &Path, fab_read_back: bool) -> Result<Report> 
         }
         // a via's hole on a pasted pad (GUIDELINES, Layout: vias out of printed SMD pads; the badge carrier 0.6.0's
         // router and 0.8.0's ground-join script each left one)
-        for q in fp.pads.iter().filter(|q| q.kind == "smd" && q.layers.iter().any(|x| x.ends_with(".Paste"))) {
-            let on = if q.layers.iter().any(|x| x == "B.Cu") { "B.Cu" } else { "F.Cu" };
-            let n = b.vias.iter().filter(|v| v.layers.iter().any(|x| x == on) && pad_gap(q, (v.x, v.y)) < v.drill / 2.0 - 1e-6).count();
-            if n > 0 {
-                add("via-in-pad", format!("{}.{}", fp.reference, q.number), n, format!("{}.{}: {n} via hole(s) on the pad; an open hole wicks the solder from the joint. Move the via off the pad, or waive it if the vias are plugged or the pad is a thermal pad", fp.reference, q.number));
-            }
+        for (number, n) in vias_on_paste(fp, &all_vias) {
+            add("via-in-pad", format!("{}.{number}", fp.reference), n, format!("{}.{number}: {n} via hole(s) in the pad's paste; an open hole wicks the solder from the joint. Move the via off the pad, or waive it if the vias are plugged or the pad is a thermal pad", fp.reference));
         }
         if !sides.iter().any(|s| s == side) {
             add("side", fp.reference.clone(), 1, format!("{} is assembled on the {side}, a side the assembler does not place ({})", fp.reference, sides.join(", ")));
@@ -517,11 +559,12 @@ pub fn run_with(l: &Loaded, work: &Path, fab_read_back: bool) -> Result<Report> 
                 continue;
             }
             let on = if own[0].layers.iter().any(|x| x == "B.Cu") { "B.Cu" } else { "F.Cu" };
-            // a via in any of the pads, or between them when the pad is split into several of one number (review
+            // a via whose copper is on any of the pads (its ring on the pad carries the heat as well as its barrel
+            // in it), or between them when the pad is split into several of one number (review
             // 25, 10): inside the box of their centres
             let (bx0, by0, bx1, by1) = own.iter().map(|q| local(q.x, q.y)).fold((f64::MAX, f64::MAX, f64::MIN, f64::MIN), |a, q| (a.0.min(q.0), a.1.min(q.1), a.2.max(q.0), a.3.max(q.1)));
             let between = |x: f64, y: f64| { let (lx, ly) = local(x, y); own.len() > 1 && lx >= bx0 && lx <= bx1 && ly >= by0 && ly <= by1 };
-            let vias = b.vias.iter().filter(|v| v.net == own[0].net && v.layers.iter().any(|x| x == on) && (own.iter().any(|q| pad_gap(q, (v.x, v.y)) < 1e-6) || between(v.x, v.y))).count();
+            let vias = b.vias.iter().filter(|v| v.net == own[0].net && v.layers.iter().any(|x| x == on) && (own.iter().any(|q| pad_gap(q, (v.x, v.y)) < v.size / 2.0 - 1e-6) || between(v.x, v.y))).count();
             if vias == 0 {
                 add("thermal-vias", format!("{}.{num}", fp.reference), 1, format!("{}.{num} is a thermal pad of {area:.1} mm² on {} with no via in it; its heat has only the {} copper to leave by. Add vias in the pad, between its paste windows, to copper on the other side, or waive it with the part's dissipation", fp.reference, own[0].net, if on == "B.Cu" { "bottom" } else { "top" }));
             }
@@ -583,7 +626,13 @@ pub fn run_with(l: &Loaded, work: &Path, fab_read_back: bool) -> Result<Report> 
     if !p.edge.is_empty() && b.outline.is_empty() {
         add("edge", "outline".into(), 1, "the board has no outline on Edge.Cuts to measure [[edge]] against".into());
     }
-    for g in p.edge.iter().filter(|_| !b.outline.is_empty()) {
+    // an outline with a gap has no inside: every distance from it would be to whatever edge the ray met (review
+    // 24, 9: a part in an outline missing its top line was "15 mm outside the top edge")
+    let open_end = open_outline_end(&b.outline);
+    if let (false, Some((x, y))) = (p.edge.is_empty(), open_end) {
+        add("edge", "outline".into(), 1, format!("the outline on Edge.Cuts is not closed: a line ends at ({}, {}) and nothing joins it, so [[edge]] is not measured; close the outline", sexpr::fmt_num((x * 1e3).round() / 1e3), sexpr::fmt_num((y * 1e3).round() / 1e3)));
+    }
+    for g in p.edge.iter().filter(|_| !b.outline.is_empty() && open_end.is_none()) {
         for r in &g.parts {
             let Some(fp) = b.footprints.iter().find(|x| &x.reference == r) else {
                 add("edge", r.clone(), 1, format!("{r} is bound to the {} edge and is not on the board", g.side));
@@ -630,7 +679,7 @@ pub fn run_with(l: &Loaded, work: &Path, fab_read_back: bool) -> Result<Report> 
             let font = pr.find("effects").and_then(|e| e.find("font"));
             let size = |k: usize| font.and_then(|f| f.find("size")).and_then(|z| z.arg(k)).and_then(|v| v.parse::<f64>().ok()).unwrap_or(1.0);
             let just: Vec<&str> = pr.find("effects").and_then(|e| e.find("justify")).map(|j| j.args()).unwrap_or_default();
-            let (mid, pts) = text_points((fp.x + dx, fp.y + dy), num(3), pr.arg(2).unwrap_or("").chars().count() as f64 * size(2), size(1), &just);
+            let (mid, pts) = text_points((fp.x + dx, fp.y + dy), num(3), pr.arg(2).unwrap_or("").chars().count() as f64 * size(2), size(1), &just, pr.find("unlocked").is_none_or(|u| u.arg(1) == Some("no")));
             refs.push((i, mid, pts, layer.starts_with('B')));
         }
         let gap = |fp: &crate::board::Footprint, x: f64, y: f64| fp.pads.iter().map(|q| pad_gap(q, (x, y))).fold(f64::MAX, f64::min);
@@ -853,7 +902,7 @@ mod tests {
         // figures from pcbnew 10.0.8: "SW103", 1 mm, left-justified at 0 degrees, its box centre 2.6 mm right of
         // the anchor; at 90 degrees above it; mirrored (on the back) the other way; 200 degrees is drawn at 20
         let mid = |angle: f64, j: &[&str]| {
-            let m = text_points((0.0, 0.0), angle, 5.2, 1.0, j).0;
+            let m = text_points((0.0, 0.0), angle, 5.2, 1.0, j, true).0;
             ((m.0 * 100.0).round() / 100.0 + 0.0, (m.1 * 100.0).round() / 100.0 + 0.0)
         };
         assert_eq!(mid(0.0, &[]), (0.0, 0.0));
@@ -865,9 +914,50 @@ mod tests {
         assert_eq!(mid(200.0, &["left"]), (2.44, -0.89));
         assert_eq!(mid(290.0, &["right"]), (-0.89, -2.44));
         // the points span the ink, 5.2 mm long and 0.8 mm across, 0.1 mm apart
-        let p = text_points((0.0, 0.0), 0.0, 5.2, 1.0, &[]).1;
+        let p = text_points((0.0, 0.0), 0.0, 5.2, 1.0, &[], true).1;
         let span = |f: fn(&(f64, f64)) -> f64| (p.iter().map(f).fold(f64::MAX, f64::min), p.iter().map(f).fold(f64::MIN, f64::max));
         assert_eq!((span(|q| q.0), span(|q| q.1), p.len()), ((-2.6, 2.6), (-0.4, 0.4), 53 * 9));
+    }
+
+    #[test]
+    fn an_outline_with_a_gap_has_an_open_end() {
+        // source: review 24, 9
+        let seg = |x0: f64, y0: f64, x1: f64, y1: f64| crate::board::Segment { x0, y0, x1, y1 };
+        let closed = vec![seg(0.0, 0.0, 40.0, 0.0), seg(40.0, 0.0, 40.0, 30.0), seg(40.0, 30.0, 0.0, 30.0), seg(0.0, 30.0, 0.0, 0.0)];
+        assert_eq!(open_outline_end(&closed), None);
+        assert_eq!(open_outline_end(&closed[1..]), Some((40.0, 0.0)));
+        // a 0.02 mm gap at a corner is a gap, one of 0.009 mm is not (KiCad's own tolerance); a cut-out beside the
+        // outline is closed in itself
+        let mut gap = closed.clone();
+        gap[0] = seg(0.02, 0.0, 40.0, 0.0);
+        assert_eq!(open_outline_end(&gap), Some((0.02, 0.0)));
+        gap[0] = seg(0.009, 0.0, 40.0, 0.0);
+        assert_eq!(open_outline_end(&gap), None);
+        let mut cut = closed.clone();
+        cut.extend([seg(10.0, 10.0, 20.0, 10.0), seg(20.0, 10.0, 15.0, 20.0), seg(15.0, 20.0, 10.0, 10.0)]);
+        assert_eq!(open_outline_end(&cut), None);
+    }
+
+    #[test]
+    fn text_justified_top_or_bottom_and_not_kept_upright() {
+        // source: review 24, 11. pcbnew 10.0.8's text box centres for 0.6 mm designators (paddle-keyer v1.0.0's
+        // BZ1, C13, C12 and C2 with their text set so): anchor, file angle, justification, keep upright
+        for (at, angle, j, upright, want) in [
+            ((30.1, 61.8), 0.0, &["top"][..], true, (30.1, 62.173)),
+            ((21.4, 44.9), 0.0, &["bottom"][..], true, (21.4, 44.526)),
+            ((30.5, 47.7), 180.0, &["top"][..], false, (30.5, 47.327)),
+            ((33.6, 34.7), 180.0, &["bottom"][..], false, (33.6, 35.074)),
+            // kept upright, 180 degrees draws as 0
+            ((31.5, 49.3), 180.0, &["top"][..], true, (31.5, 49.673)),
+        ] {
+            let m = text_points(at, angle, 1.8, 0.6, j, upright).0;
+            assert!((m.0 - want.0).abs() < 0.01 && (m.1 - want.1).abs() < 0.01, "{at:?} {angle} {j:?} {upright}: {m:?}, pcbnew {want:?}");
+        }
+        // a left-justified text not kept upright at 180 degrees runs to the left of its anchor
+        let m = text_points((0.0, 0.0), 180.0, 4.0, 1.0, &["left"], false).0;
+        assert!((m.0 + 2.0).abs() < 1e-9 && m.1.abs() < 1e-9, "{m:?}");
+        let m = text_points((0.0, 0.0), 180.0, 4.0, 1.0, &["left"], true).0;
+        assert!((m.0 - 2.0).abs() < 1e-9, "{m:?}");
     }
 
     #[test]

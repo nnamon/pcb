@@ -2,6 +2,26 @@
 
 The minor version is the milestone (see "Milestones" in `DESIGN.md`): 0.4.0 is M4. A patch is a fix within a milestone. Review reports are in `docs/reviews/`.
 
+## 0.10.0 (15 Nov 2026)
+
+JLCPCB's symbols for KiCad, substitutes for a part short on stock, suggested placements, and the findings reviews 21, 24 and 25 left open. A new MINOR: a board that passed can fail on `drc` (copper near an unplated hole), `edge` (an outline that isn't closed), `via-in-pad`, `silk-owner` or `circuit`, so a project moves its `[project] pcb` pin to `"0.10"` and runs `pcb check` again. `DESIGN.md`, "Symbols, substitutes, place suggestions and the open findings".
+
+- **`pcb symbol [CODES] [--live]`** (new) writes `jlc.kicad_sym` beside the schematic: JLCPCB's symbol for each part, its pins numbered as the footprint's pads and named as `pcb sync` checks them (`[parts.<LCSC>] pins` over JLCPCB's names), with the LCSC code and the footprint set. Every pin is `passive`. Symbols already in the file under other names are kept. A schematic built from the paddle-keyer's 26 symbols gives KiCad the fixture's circuit pin for pin, and `pcb sync` accepts it.
+- **`pcb parts --live`** looks for parts that could replace one short on stock: the same JLCPCB category and package, stock for the order, Economic assembly. The `stock` finding names three, each with the attributes in which it differs, and `data.alternatives` has five. The cache gains `<LCSC>.alt.json`, and `<LCSC>.jlc.json` gains `componentTypeEn` and `attributes`.
+- **`pcb place --suggest`** (new option) writes nothing and prints a `[[place]]` entry for every part without one: the place it has when it is on the board, else the free place nearest the placed pads it connects to. `pcb place` now takes the outline's largest loop for the board's edge; it took whichever loop the file drew first.
+- **`pcb check`:**
+  - copper within 0.2 mm of an unplated hole is KiCad's finding (`hole_clearance`); only the Gerber read-back judged it (review 21, 14);
+  - with an `[[edge]]` rule, an outline with a gap over 0.01 mm is `edge outline`, and no `[[edge]]` is measured against it (review 24, 9);
+  - `via-in-pad` reports a via under a paste window under the pad the window lies on, not under the window's empty number; a windowed pad counts only vias under its windows (review 21, 9);
+  - `silk-owner` places top- and bottom-justified designators and ones with keep upright off (review 24, 11);
+  - `thermal-vias` counts a via whose ring is on the pad (review 25, 10);
+  - `circuit`: `enable-floating` reads `ENA`, `STBY`, `STANDBY`, `ON/OFF`, `EN/SYNC` and `SHDN/RT`, and a pull-up marked DNP holds nothing; `led-resistor` follows a string of LEDs to its resistor; `vref_v` matches an LCSC code in any case (review 25, 7, 2 and 9).
+- **`pcb route --staged`** reports both stages' counts, DRC totals and warnings together (the attempts and the router's log stay stage 2's) and gives the runs off the first layer in `data.cross_runs_mm`. A piece of an existing track split by new copper no longer counts against `--max-cross-mm` (review 21, 11). `pcb route` judges vias on pasted pads with `pcb check`'s geometry.
+- **Tests:** the image (now 9) has clippy, and the run includes it with `-D warnings`; three findings were fixed. New cases: `tests/cases/v010_cases.py`, the `g_v010` group in `release_cases.py`, a `via-current` waiver and KiCad's ERC warnings in `m4_cases.py`.
+- **Fab files:** the comments give JLCPCB's present minimum track and gap (0.10 mm on 1 and 2 layers, 0.09 mm on more; read 15 Nov 2026). No limit changes.
+
+Not done: a staged run with `--width`, `plane-open`, a 4-layer stack in the copper graph and an IC with several supply pins still have no board-level case. A symbol of several units is tested on a made-up record only. Review: `docs/reviews/26_0.10.0.md`.
+
 ## 0.9.0 (15 Nov 2026)
 
 Three circuit rules that read values, and a check for thermal pads. A new MINOR: a board that passed can fail on `circuit` or `thermal-vias`, so a project moves its `[project] pcb` pin to `"0.9"` and runs `pcb check` again. Source: the comparison with Copper's design review (14 Nov 2026). `DESIGN.md`, "Values in the circuit, and thermal pads".

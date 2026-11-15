@@ -8,7 +8,7 @@
 # version in it is listed in /opt/pcb-ci/packages.txt, and the tests always run on a published tag.
 FROM ubuntu:24.04@sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852
 
-ARG IMAGE_VERSION=8
+ARG IMAGE_VERSION=9
 # KiCad 10 from the KiCad project's PPA (Ubuntu 24.04 ships 7.0.11). The PPA keeps only its newest build, so when it
 # moves on this pin stops installing: bump it and KICAD_VERSION in src/doctor.rs together and re-run the suite. Images
 # already published keep working.
@@ -51,10 +51,11 @@ RUN mkdir -p /opt/freerouting \
  && echo "${FREEROUTING_SHA256}  /opt/freerouting/freerouting-${FREEROUTING_VERSION}.jar" | sha256sum -c -
 ENV PCB_FREEROUTING_JAR=/opt/freerouting/freerouting-${FREEROUTING_VERSION}.jar
 
-# Rust, pinned
+# Rust, pinned, with clippy: `cargo xtask test` runs it with -D warnings (image 9)
 ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo PATH=/opt/cargo/bin:$PATH
 RUN curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain ${RUST_VERSION} \
- && rustc --version
+ && rustup component add clippy \
+ && rustc --version && cargo clippy --version
 
 # what went into this image, for anyone rebuilding or comparing it
 RUN mkdir -p /opt/pcb-ci \

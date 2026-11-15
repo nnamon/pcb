@@ -12,8 +12,8 @@ layers = 4
 checked = "2026-11-10"
 
 [limits]
-track_mm = 0.15                 # fab 0.127
-gap_mm = 0.15                   # fab 0.127
+track_mm = 0.15                 # fab 0.09 at 1 oz on more than 2 layers (jlcpcb.com/capabilities/pcb-capabilities, read 15 Nov 2026; it was 0.127)
+gap_mm = 0.15                   # fab 0.09 at 1 oz on more than 2 layers (jlcpcb.com/capabilities/pcb-capabilities, read 15 Nov 2026; it was 0.127)
 via_drill_mm = 0.3              # fab 0.3 on 2 layers, 0.2 on more
 via_pad_mm = 0.6                # fab 0.5 on 2 layers, 0.45 on more
 hole_hole_mm = 0.5              # holes of different nets, edge to edge; fab 0.5

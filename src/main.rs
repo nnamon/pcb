@@ -32,6 +32,7 @@ mod route;
 mod scaffold;
 mod sexpr;
 mod stamp;
+mod symbol;
 mod sync;
 mod zone;
 
@@ -344,11 +345,29 @@ enum Cmd {
         /// pcb.toml, or the folder holding it
         #[arg(long, default_value = ".")]
         project: String,
-        /// Fetch every part from EasyEDA and JLCPCB into the cache first
+        /// Fetch every part from EasyEDA and JLCPCB into the cache first, and for a part short on stock, the parts
+        /// of its kind and package that have it
         #[arg(long)]
         live: bool,
         #[arg(long, default_value = "pcb_work/parts")]
         work: String,
+    },
+    /// JLCPCB's symbols for the parts named (every part in the parts/ cache when none is) as one KiCad symbol
+    /// library: pins numbered as the footprint's pads and named as `pcb sync` checks them, with the LCSC code and
+    /// the footprint set. Draw the schematic with these and `pcb sync` does not refuse its pin names
+    Symbol {
+        /// LCSC codes, such as C2040
+        codes: Vec<String>,
+        /// pcb.toml, or the folder holding it
+        #[arg(long, default_value = ".")]
+        project: String,
+        /// Fetch the parts named from EasyEDA and JLCPCB into the cache first
+        #[arg(long)]
+        live: bool,
+        /// The library to write (default: jlc.kicad_sym beside the schematic). Symbols of other parts already in
+        /// it are kept
+        #[arg(short, long)]
+        out: Option<String>,
     },
     /// Bring the board in line with the circuit (project.netlist): add, replace, remove and renet footprints, with
     /// JLCPCB's footprints from the parts cache. Every connected pin must be a pad, named as the part's pin map
@@ -376,6 +395,10 @@ enum Cmd {
         /// Only these parts (comma-separated references)
         #[arg(long = "ref", default_value = "")]
         refs: String,
+        /// Write nothing: print a [[place]] entry for each part that has none. A part on the board gets the place
+        /// it has; a part beside the board gets the free spot nearest the pads it connects to
+        #[arg(long)]
+        suggest: bool,
         #[arg(long, default_value = "pcb_work/place")]
         work: String,
         /// Output board (default: the project's board)
@@ -482,6 +505,7 @@ fn command_name(c: &Cmd) -> &'static str {
         Cmd::Gate { .. } => "gate",
         Cmd::Parts { .. } => "parts",
         Cmd::Search { .. } => "search",
+        Cmd::Symbol { .. } => "symbol",
         Cmd::Sync { .. } => "sync",
         Cmd::Place { .. } => "place",
         Cmd::Drawing { .. } => "drawing",
@@ -687,19 +711,18 @@ fn run(cli: Cli) -> Result<Reply> {
                     // a --width for a net stage 1 closed is not stage 2's (review 22, 7: it was refused as a net the run does not route)
                     let second = route::Opts { nets: r1.still_open.clone(), rip: route::Rip::None, prewire: vec![], work: o.work.join("stage2"), widths: o.widths.iter().filter(|(n, _)| r1.still_open.contains(n)).map(|(n, w)| (n.clone(), *w)).collect(), ..o.clone() };
                     let mut r2 = route::run(&out, &out, &second)?;
-                    // nets stage 1 dropped stay dropped in the report
-                    for n in &r1.dropped_nets {
-                        if !r2.dropped_nets.contains(n) {
-                            r2.dropped_nets.push(n.clone());
-                        }
-                    }
                     stage_note = format!("\nstaged: {} alone left {:?} open; stage 2 on {:?} added {} segments and {} vias", o.layers[0], r1.still_open, o.layers, r2.added_segments, r2.added_vias);
+                    // the report is the two stages' together: nets stage 1 dropped stay dropped, its vias on pads
+                    // stay warned of
+                    r2.after_stage(&r1);
                     // what stage 2 laid off the first layer, per net: the longest connected run
                     if r2.regressions.is_empty() {
                         let after = board::Board::load(&r2.written)?;
                         let key = |t: &board::Track| ((t.x0 * 1e4).round() as i64, (t.y0 * 1e4).round() as i64, (t.x1 * 1e4).round() as i64, (t.y1 * 1e4).round() as i64, t.layer.clone());
                         let had: std::collections::BTreeSet<_> = before.tracks.iter().map(key).collect();
-                        let new: Vec<&board::Track> = after.tracks.iter().filter(|t| t.layer != o.layers[0] && !had.contains(&key(t))).collect();
+                        // a track that was there, cut where new copper joins its middle, is still that track: a
+                        // piece lying along a track of its net and layer is not new (review 21, 11)
+                        let new: Vec<&board::Track> = after.tracks.iter().filter(|t| t.layer != o.layers[0] && !had.contains(&key(t)) && !route::piece_of_existing(t, &before.tracks)).collect();
                         let mut runs: std::collections::BTreeMap<String, f64> = std::collections::BTreeMap::new();
                         // segments of one net and layer that share an end form a run
                         let mut group: Vec<usize> = (0..new.len()).collect();
@@ -730,6 +753,7 @@ fn run(cli: Cli) -> Result<Reply> {
                             *e = e.max(l);
                         }
                         cross = runs.iter().map(|(n, l)| format!("{n} {l:.1} mm")).collect();
+                        r2.cross_runs_mm = runs.iter().map(|(n, l)| (n.clone(), (l * 1e3).round() / 1e3)).collect();
                         if let Some(cap) = max_cross_mm {
                             let over: Vec<String> = runs.iter().filter(|(_, l)| **l > cap + 1e-6).map(|(n, l)| format!("crossing {n}: {l:.1} mm off {}, over {cap} mm", o.layers[0])).collect();
                             if !over.is_empty() {
@@ -904,10 +928,18 @@ fn run(cli: Cli) -> Result<Reply> {
             );
             Ok(Reply { outcome: Outcome::Done, error: None, written: Some(r.written.clone()), warnings: r.warnings.clone(), human: h, data: serde_json::to_value(&r)? })
         }
-        Cmd::Place { project: proj, refs, work, out } => {
+        Cmd::Place { project: proj, refs, suggest, work, out } => {
             let l = project::load(&project::locate(&proj))?;
-            let out = out.unwrap_or_else(|| l.board_path().to_string_lossy().to_string());
             let only: Vec<String> = refs.split(',').filter(|s| !s.is_empty()).map(String::from).collect();
+            if suggest {
+                if out.is_some() {
+                    return Err(contract::refused("usage", "pcb place --suggest writes no board; leave --out off".to_string()));
+                }
+                let r = place::suggest(&l, &only)?;
+                let h = format!("{} [[place]] entries for parts with none ({} where they are, {} found a place), {} with no suggestion; nothing written\n\n{}", r.suggested.len(), r.suggested.iter().filter(|s| s.basis == "where it is").count(), r.suggested.iter().filter(|s| s.basis != "where it is").count(), r.unsuggested.len(), r.toml.trim_end());
+                return Ok(Reply { outcome: Outcome::Done, error: None, written: None, warnings: r.warnings.clone(), human: h, data: serde_json::to_value(&r)? });
+            }
+            let out = out.unwrap_or_else(|| l.board_path().to_string_lossy().to_string());
             let r = place::run(&l, &only, std::path::Path::new(&work), &out)?;
             let h = format!(
                 "wrote {}: moved {}, {} already in place, locked {:?}; ripped {} segments and {} vias; DRC {} -> {}\nregressions:\n  {}\nallowed:\n  {}",
@@ -925,6 +957,15 @@ fn run(cli: Cli) -> Result<Reply> {
             }
             let h = format!("wrote {} files to {out}: scale {}, {} table rows, {} ordinates, {} overlapping texts", r.files.len(), r.scale, r.table_rows, r.ordinates.len(), r.overlaps);
             Ok(Reply { outcome: if r.overlaps == 0 { Outcome::Done } else { Outcome::Rejected }, error: None, written: Some(out.clone()), warnings, human: h, data: serde_json::to_value(&r)? })
+        }
+        Cmd::Symbol { codes, project: proj, live, out } => {
+            let l = project::load(&project::locate(&proj))?;
+            let r = symbol::run(&l, &codes, live, out.as_deref())?;
+            let mut h = format!("wrote {}: {} symbol(s){}", r.written, r.symbols.len(), if live { format!(" ({} fetched)", r.fetched) } else { String::new() });
+            for m in &r.symbols {
+                h += &format!("\n  {:<10} {} ({} pins{}{}), footprint {}", m.lcsc, m.name, m.pins, if m.units > 1 { format!(", {} units", m.units) } else { String::new() }, if m.renamed.is_empty() { String::new() } else { format!(", pins {} named by pcb.toml", m.renamed.join(", ")) }, m.footprint);
+            }
+            Ok(Reply { outcome: Outcome::Done, error: None, written: Some(r.written.clone()), warnings: r.warnings.clone(), human: h, data: serde_json::to_value(&r)? })
         }
         Cmd::Search { words, package, standard, limit } => {
             let r = parts::search(&words.join(" "), package.as_deref(), standard, limit)?;

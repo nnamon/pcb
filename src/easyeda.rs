@@ -102,7 +102,7 @@ fn path_points(d: &str) -> Result<Vec<(f64, f64)>> {
 }
 
 /// An SVG arc path `M x y A rx ry rot large sweep x y` as points along it (EasyEDA's silkscreen arcs).
-fn arc_path(d: &str) -> Result<Vec<(f64, f64)>> {
+pub(crate) fn arc_path(d: &str) -> Result<Vec<(f64, f64)>> {
     let t: Vec<String> = d.replace(['M', 'A', ','], " ").split_whitespace().map(String::from).collect();
     if t.len() < 9 {
         bail!("arc path {d:?}");

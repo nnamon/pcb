@@ -16,6 +16,11 @@
 //!   `[parts.<LCSC>]` entry (zero when there is none), and the pads must land within 0.05 mm (0.15 mm for
 //!   two-pad parts).
 //!
+//! - **alternatives:** `--live` asks JLCPCB for parts that could stand in for one short on stock: the same kind
+//!   of part in the same package with stock for the order, found by its manufacturer's number and by its value.
+//!   They are kept in `<LCSC>.alt.json` and named in the stock finding, each with the attributes in which it differs
+//!   from the part. JLCPCB's attributes are not a datasheet: a candidate is somewhere to start reading.
+//!
 //! Library type (Basic or Extended) and JLCPCB's Preferred flag are reported per part; Extended parts that are not
 //! Preferred are listed in a warning, each a loading fee.
 
@@ -65,9 +70,33 @@ pub struct Finding {
     pub message: String,
 }
 
+/// A part that could stand in for one short on stock.
+#[derive(Serialize, serde::Deserialize, Clone, PartialEq, Debug)]
+pub struct Alternative {
+    pub lcsc: String,
+    pub mpn: String,
+    pub brand: String,
+    /// "Basic", "Preferred" or "Extended".
+    pub library: String,
+    pub stock: u64,
+    /// JLCPCB's attributes whose values are not the part's own, as "Tolerance ±5% (±1%)": the candidate's value,
+    /// then the part's. Empty when every attribute both carry is the same.
+    pub differs: Vec<String>,
+}
+
+#[derive(Serialize, Clone)]
+pub struct Alternatives {
+    #[serde(rename = "for")]
+    pub for_lcsc: String,
+    pub fetched: Option<String>,
+    pub candidates: Vec<Alternative>,
+}
+
 #[derive(Serialize, Default)]
 pub struct Report {
     pub parts: Vec<PartInfo>,
+    /// For each part short on stock with a `<LCSC>.alt.json` in the cache: what `--live` found to replace it.
+    pub alternatives: Vec<Alternatives>,
     pub solved: Vec<Solved>,
     pub findings: Vec<Finding>,
     #[serde(skip)]
@@ -105,7 +134,7 @@ pub fn fetch(dir: &Path, code: &str, today: &str) -> Result<()> {
     let part = j.pointer("/data/componentPageInfo/list").and_then(|l| l.as_array()).and_then(|l| l.iter().find(|c| c.get("componentCode").and_then(|x| x.as_str()) == Some(code))).cloned().unwrap_or(Value::Null);
     std::fs::write(dir.join(format!("{code}.easyeda.json")), serde_json::to_string(&v)?)?;
     // only what the checks read and a person would look at; the rest of the record is prices and images
-    let keep = ["componentCode", "componentModelEn", "componentBrandEn", "componentSpecificationEn", "componentLibraryType", "componentProductType", "stockCount", "preferredComponentFlag", "describe"];
+    let keep = ["componentCode", "componentModelEn", "componentBrandEn", "componentSpecificationEn", "componentLibraryType", "componentProductType", "stockCount", "preferredComponentFlag", "describe", "componentTypeEn", "attributes"];
     let slim: serde_json::Map<String, Value> = part.as_object().map(|o| o.iter().filter(|(k, _)| keep.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect()).unwrap_or_default();
     let rec = serde_json::json!({ "fetched": today, "part": slim });
     std::fs::write(dir.join(format!("{code}.jlc.json")), serde_json::to_string_pretty(&rec)? + "\n")?;
@@ -120,6 +149,98 @@ pub fn easyeda(dir: &Path, code: &str) -> Result<Value> {
 
 fn jlc(dir: &Path, code: &str) -> Option<Value> {
     std::fs::read_to_string(dir.join(format!("{code}.jlc.json"))).ok().and_then(|t| serde_json::from_str(&t).ok())
+}
+
+/// The candidates `--live` kept for a part, less the ones without stock for today's `need` (the list may have been
+/// made for a smaller order; review 26, 9), five at most.
+fn cached_alternatives(dir: &Path, code: &str, need: u64) -> Option<Alternatives> {
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(dir.join(format!("{code}.alt.json"))).ok()?).ok()?;
+    let mut candidates: Vec<Alternative> = serde_json::from_value(v.get("candidates")?.clone()).ok()?;
+    candidates.retain(|c| c.stock >= need);
+    candidates.truncate(5);
+    Some(Alternatives { for_lcsc: code.to_string(), fetched: v.get("fetched").and_then(|x| x.as_str()).map(String::from), candidates })
+}
+
+/// A JLCPCB record's attributes, name to value, without the ones that say nothing ("-" or empty).
+fn attributes(part: &Value) -> BTreeMap<String, String> {
+    part.get("attributes").and_then(|a| a.as_array()).into_iter().flatten().filter_map(|a| Some((a.get("attribute_name_en")?.as_str()?.to_string(), a.get("attribute_value_name")?.as_str()?.trim().to_string()))).filter(|(_, v)| !v.is_empty() && v != "-").collect()
+}
+
+/// The attributes that say what a passive part is; `value_words` searches by them.
+const VALUE_ATTRIBUTES: [&str; 6] = ["Resistance", "Tolerance", "Capacitance", "Voltage Rating", "Temperature Coefficient", "Inductance"];
+
+/// The words to search JLCPCB for parts of the same value: a resistor's resistance and tolerance, a capacitor's
+/// capacitance, voltage and dielectric, an inductor's inductance. None for a part with no such value (an IC, a
+/// connector): its manufacturer's number is the only search.
+pub fn value_words(part: &Value) -> Option<String> {
+    let a = attributes(part);
+    let get = |k: &str| a.get(k).cloned();
+    let words: Vec<String> = if let Some(r) = get("Resistance") {
+        [Some(r), get("Tolerance")].into_iter().flatten().collect()
+    } else if let Some(c) = get("Capacitance") {
+        [Some(c), get("Voltage Rating"), get("Temperature Coefficient")].into_iter().flatten().collect()
+    } else {
+        vec![get("Inductance")?]
+    };
+    Some(words.join(" "))
+}
+
+/// The parts in JLCPCB's replies that could replace `part` (its JLCPCB record): the same kind (`componentTypeEn`)
+/// in the same package, with at least `need` in stock, taken by Economic assembly. The ones whose attributes all
+/// equal the part's come first, then Basic, Preferred and Extended, the largest stock first.
+pub fn alternatives(part: &Value, replies: &[Value], need: u64, limit: usize) -> Vec<Alternative> {
+    let s = |c: &Value, k: &str| c.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
+    let (code, kind, package) = (s(part, "componentCode"), s(part, "componentTypeEn"), s(part, "componentSpecificationEn"));
+    let own = attributes(part);
+    let mut seen = std::collections::BTreeSet::new();
+    let mut v: Vec<Alternative> = replies
+        .iter()
+        .flat_map(|r| r.pointer("/data/componentPageInfo/list").and_then(|l| l.as_array()).cloned().unwrap_or_default())
+        .filter(|c| {
+            let lcsc = s(c, "componentCode");
+            !lcsc.is_empty() && lcsc != code && !kind.is_empty() && s(c, "componentTypeEn") == kind && s(c, "componentSpecificationEn") == package
+                && c.get("stockCount").and_then(|x| x.as_u64()).unwrap_or(0) >= need.max(1)
+                && c.get("componentProductType").and_then(|x| x.as_i64()) == Some(0)
+                && seen.insert(lcsc)
+        })
+        .filter_map(|c| {
+            let h = hit(&c)?;
+            let theirs = attributes(&c);
+            // an attribute both carry and differ in; and one of the part's value attributes the candidate does not
+            // give at all, which says nothing of being the same (review 26, 10)
+            let differs = own.iter().filter_map(|(k, mine)| match theirs.get(k) {
+                Some(t) if t != mine => Some(format!("{k} {t} ({mine})")),
+                None if VALUE_ATTRIBUTES.contains(&k.as_str()) => Some(format!("{k} not given ({mine})")),
+                _ => None,
+            }).collect();
+            Some(Alternative { lcsc: h.lcsc, mpn: h.mpn, brand: h.brand, library: h.library, stock: h.stock, differs })
+        })
+        .collect();
+    let order = |a: &Alternative| match a.library.as_str() {
+        "Basic" => 0,
+        "Preferred" => 1,
+        _ => 2,
+    };
+    v.sort_by(|a, b| a.differs.len().min(1).cmp(&b.differs.len().min(1)).then(order(a).cmp(&order(b))).then(a.differs.len().cmp(&b.differs.len())).then(b.stock.cmp(&a.stock)).then(a.lcsc.cmp(&b.lcsc)));
+    v.truncate(limit);
+    v
+}
+
+/// Ask JLCPCB for parts that could replace `code`, short of `need`, and keep them in `<code>.alt.json`.
+fn fetch_alternatives(dir: &Path, code: &str, need: u64, today: &str) -> Result<()> {
+    let Some(part) = jlc(dir, code).and_then(|j| j.get("part").cloned()).filter(|p| p.as_object().is_some_and(|o| !o.is_empty())) else { return Ok(()) };
+    let s = |k: &str| part.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
+    let mut words = vec![s("componentModelEn")];
+    words.extend(value_words(&part));
+    let mut replies = vec![];
+    for w in words.iter().filter(|w| !w.trim().is_empty()) {
+        let body = serde_json::json!({ "keyword": w, "componentSpecification": s("componentSpecificationEn"), "currentPage": 1, "pageSize": 50, "searchSource": "search" }).to_string();
+        let r = curl(&["-H", "Content-Type: application/json", "-d", &body, JLC_URL])?;
+        replies.push(serde_json::from_slice::<Value>(&r).map_err(|e| failed("network", format!("JLCPCB reply for {w:?}: {e}")))?);
+    }
+    let rec = serde_json::json!({ "fetched": today, "need": need, "searched": words, "candidates": alternatives(&part, &replies, need, 5) });
+    std::fs::write(dir.join(format!("{code}.alt.json")), serde_json::to_string_pretty(&rec)? + "\n")?;
+    Ok(())
 }
 
 /// Days from one YYYY-MM-DD to another.
@@ -278,7 +399,16 @@ pub fn check(l: &Loaded, b: Option<&Board>, work: &Path) -> Result<Report> {
                     info.mpn = part.get("componentModelEn").and_then(|x| x.as_str()).map(String::from);
                     let stock = info.stock.unwrap_or(0);
                     if stock < need {
-                        r.findings.push(Finding { item: format!("{code} stock"), message: format!("{code} ({}): JLCPCB has {stock}; the order needs {need}", refs.join(", ")) });
+                        let alt = cached_alternatives(&d, code, need);
+                        let tail = match &alt {
+                            None => "; `pcb parts --live` looks for parts that could replace it".to_string(),
+                            Some(a) if a.candidates.is_empty() => "; `pcb parts --live` found no part of its kind in its package with that stock".to_string(),
+                            Some(a) => format!("; of its kind, in its package and in stock: {}; read each one's datasheet before changing the LCSC code", a.candidates.iter().take(3).map(|c| format!("{} ({}, {}, {})", c.lcsc, c.mpn, c.library, if c.differs.is_empty() { "JLCPCB's attributes the same".to_string() } else { format!("differs in {}", c.differs.join(", ")) })).collect::<Vec<_>>().join("; ")),
+                        };
+                        r.findings.push(Finding { item: format!("{code} stock"), message: format!("{code} ({}): JLCPCB has {stock}; the order needs {need}{tail}", refs.join(", ")) });
+                        if let Some(a) = alt {
+                            r.alternatives.push(a);
+                        }
                     } else if stock < (20 * need).max(1000) {
                         r.warnings.push(warn("buy-ahead", format!("{code} ({}): stock {stock} is under 20 times the need ({need}) or under 1000; buy it ahead into the JLCPCB parts library", refs.join(", "))));
                     }
@@ -393,6 +523,17 @@ pub fn run(l: &Loaded, live: bool, work: &Path) -> Result<Report> {
         for c in &live_codes(l, b.as_ref(), work)? {
             fetch(&dir(l), c, &today)?;
             fetched += 1;
+        }
+        // a part short on stock gets its candidates; one no longer short loses the list an earlier run kept
+        let boards = l.project.assembly.as_ref().and_then(|a| a.boards).unwrap_or(5) as u64;
+        for (code, refs) in &assembled(l, b.as_ref(), work)? {
+            let need = refs.len() as u64 * boards;
+            let stock = jlc(&dir(l), code).and_then(|j| j.pointer("/part/stockCount").and_then(|x| x.as_u64()));
+            if stock.is_some_and(|s| s < need) {
+                fetch_alternatives(&dir(l), code, need, &today)?;
+            } else {
+                let _ = std::fs::remove_file(dir(l).join(format!("{code}.alt.json")));
+            }
         }
     }
     let mut r = check(l, b.as_ref(), work)?;
@@ -561,6 +702,38 @@ mod tests {
         let (rot, t, res, by, _) = solve(&b, &j).unwrap();
         assert_eq!(rot, 0.0);
         assert!((t[1] - 0.5).abs() < 1e-9 && res < 1e-9 && !by);
+    }
+
+    #[test]
+    fn alternatives_are_the_same_kind_and_package_with_stock() {
+        // source: Copper comparison (14 Nov 2026): a part short on stock stopped `pcb parts` with nothing to try next
+        let part = |code: &str, lib: &str, kind: &str, pkg: &str, stock: u64, tol: &str, ptype: i64| serde_json::json!({"componentCode": code, "componentModelEn": format!("M{code}"), "componentBrandEn": "B", "componentLibraryType": lib, "componentTypeEn": kind, "componentSpecificationEn": pkg, "stockCount": stock, "componentProductType": ptype, "preferredComponentFlag": false,
+            "attributes": [{"attribute_name_en": "Resistance", "attribute_value_name": "10kΩ"}, {"attribute_name_en": "Tolerance", "attribute_value_name": tol}, {"attribute_name_en": "Noise", "attribute_value_name": "-"}]});
+        let own = part("C1", "base", "Chip Resistor", "0603", 3, "±1%", 0);
+        assert_eq!(value_words(&own).as_deref(), Some("10kΩ ±1%"));
+        let reply = serde_json::json!({"data": {"componentPageInfo": {"list": [
+            own.clone(),
+            part("C2", "expand", "Chip Resistor", "0603", 900, "±5%", 0),
+            part("C3", "expand", "Chip Resistor", "0603", 500, "±1%", 0),
+            part("C4", "base", "Chip Resistor", "0402", 9000, "±1%", 0),
+            part("C5", "base", "Resistor Network", "0603", 9000, "±1%", 0),
+            part("C6", "base", "Chip Resistor", "0603", 40, "±1%", 0),
+            part("C7", "base", "Chip Resistor", "0603", 9000, "±1%", 2),
+            part("C8", "base", "Chip Resistor", "0603", 100, "±5%", 0),
+        ]}}});
+        let a = alternatives(&own, &[reply.clone(), reply], 50, 5);
+        // the one with the same attributes first, though Extended; then Basic before Extended; no part twice
+        assert_eq!(a.iter().map(|x| x.lcsc.as_str()).collect::<Vec<_>>(), ["C3", "C8", "C2"]);
+        assert!(a[0].differs.is_empty());
+        assert_eq!(a[1].differs, ["Tolerance ±5% (±1%)"]);
+        // review 26, 10: a candidate that gives no resistance is not "the same"
+        let mut blank = part("C9", "base", "Chip Resistor", "0603", 9000, "±1%", 0);
+        blank["attributes"] = serde_json::json!([{"attribute_name_en": "Resistance", "attribute_value_name": "-"}]);
+        let a = alternatives(&own, &[serde_json::json!({"data": {"componentPageInfo": {"list": [blank, part("C3", "expand", "Chip Resistor", "0603", 500, "±1%", 0)]}}})], 50, 5);
+        assert_eq!(a.iter().map(|x| x.lcsc.as_str()).collect::<Vec<_>>(), ["C3", "C9"]);
+        assert_eq!(a[1].differs, ["Resistance not given (10kΩ)", "Tolerance not given (±1%)"]);
+        // an IC has no value to search by
+        assert_eq!(value_words(&serde_json::json!({"attributes": [{"attribute_name_en": "Output Voltage", "attribute_value_name": "3.3V"}]})), None);
     }
 
     #[test]

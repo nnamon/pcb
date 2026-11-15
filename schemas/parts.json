@@ -30,7 +30,8 @@
      "parts",
      "solved",
      "findings",
-     "fetched"
+     "fetched",
+     "alternatives"
     ],
     "properties": {
      "parts": {
@@ -152,6 +153,68 @@
      },
      "fetched": {
       "type": "integer"
+     },
+     "alternatives": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "required": [
+        "for",
+        "candidates"
+       ],
+       "properties": {
+        "for": {
+         "type": "string"
+        },
+        "fetched": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "candidates": {
+         "type": "array",
+         "items": {
+          "type": "object",
+          "required": [
+           "lcsc",
+           "mpn",
+           "brand",
+           "library",
+           "stock",
+           "differs"
+          ],
+          "properties": {
+           "lcsc": {
+            "type": "string"
+           },
+           "mpn": {
+            "type": "string"
+           },
+           "brand": {
+            "type": "string"
+           },
+           "library": {
+            "enum": [
+             "Basic",
+             "Preferred",
+             "Extended"
+            ]
+           },
+           "stock": {
+            "type": "integer"
+           },
+           "differs": {
+            "type": "array",
+            "items": {
+             "type": "string"
+            }
+           }
+          }
+         }
+        }
+       }
+      }
      }
     }
    }

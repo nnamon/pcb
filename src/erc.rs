@@ -73,12 +73,15 @@ mod tests {
             {"type": "multiple_net_names", "severity": "warning", "description": "Both A and B are attached to the same items", "items": []},
             {"type": "lib_symbol_issues", "severity": "warning", "description": "no library", "items": []},
             {"type": "unconnected_wire_endpoint", "severity": "warning", "description": "x", "items": []},
+            // one the owner excluded in KiCad is not counted (review 22, 16: untested)
+            {"type": "pin_not_driven", "severity": "error", "excluded": true, "description": "x", "items": []},
         ]}]});
         let e = super::read(&j);
         assert_eq!(e.errors["pin_not_connected"].0, 2);
         assert!(e.errors["pin_not_connected"].1.contains("Symbol U1 Pin 3 at (10.0, 20.0) on sheet /"), "{}", e.errors["pin_not_connected"].1);
         assert_eq!(e.errors["multiple_net_names"].0, 1);
         assert_eq!(e.warnings.len(), 1);
+        assert!(!e.errors.contains_key("pin_not_driven"));
         assert_eq!(e.warnings["unconnected_wire_endpoint"], 1);
     }
 }

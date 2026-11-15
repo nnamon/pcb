@@ -10,7 +10,7 @@ Instructions for any agent working in this repository. It holds the `pcb` tool a
 
 ## Hard rules
 
-- **Test before pushing.** Run `cargo xtask test` in the pinned image (`ci/`) after any change to the tool, and push only when it passes. There is no CI test run: GitHub Actions minutes are paid, and the local run is the check (owner, 5 Nov 2026). Run clippy with `-D warnings` on a host that has it.
+- **Test before pushing.** Run `cargo xtask test` in the pinned image (`ci/`) after any change to the tool, and push only when it passes. There is no CI test run: GitHub Actions minutes are paid, and the local run is the check (owner, 5 Nov 2026). The run includes clippy with `-D warnings` (image 9 and later).
 - **Source and case.** A new check names the board fault it came from, and has a case in `tests/cases/` that fails without it.
 - **Output contract.** A change to a command's output changes `schemas/<command>.json`; a new error or warning code gets a row in `docs/codes.md`.
 - **Independent review.** A milestone's checks are reviewed by a fresh agent given the files and the claims, not the reasoning. Save the report as written in `docs/reviews/`, with closures beneath it.

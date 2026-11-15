@@ -173,6 +173,12 @@
       "items": {
        "type": "string"
       }
+     },
+     "cross_runs_mm": {
+      "type": "object",
+      "additionalProperties": {
+       "type": "number"
+      }
      }
     }
    }

@@ -13,6 +13,11 @@
 //! - **plated-pad:** a part whose pads or courtyard cover a plated through-hole pad of a part on the other side
 //!   (the C125-on-J101 case: a back-side part soldered over a connector's pins).
 //!
+//! `--suggest` writes nothing to the board. For each part with no `[[place]]` it prints an entry: a part inside the
+//! outline where it is now, a part beside the board (as `pcb sync` adds it) at the free spot that makes its
+//! connections to the parts already placed shortest. It is a place to start from, found with no knowledge of what
+//! the part does: ground and poured nets are not followed, heat, noise and reach are not weighed.
+//!
 //! Tracks that end on a moved part's pads are removed with every track and via that hangs from them alone, and
 //! listed. The board is written through the gate: DRC before and after, with the owner's `[[drc_allow]]`, and the
 //! connections the ripped copper made allowed to open.
@@ -43,8 +48,25 @@ pub struct Report {
     pub fixed: Vec<String>,
     pub regressions: Vec<String>,
     pub allowed: Vec<String>,
+    /// With `--suggest`: a `[[place]]` entry for each part that has none.
+    pub suggested: Vec<Suggested>,
+    /// With `--suggest`: parts it found no place for, each with the reason.
+    pub unsuggested: Vec<String>,
+    /// With `--suggest`: the entries as text for pcb.toml.
+    pub toml: String,
     #[serde(skip)]
     pub warnings: Vec<Warning>,
+}
+
+#[derive(Serialize, Clone)]
+pub struct Suggested {
+    pub reference: String,
+    /// Centred frame, mm, y up, as `[[place]]` takes it.
+    pub at: [f64; 2],
+    pub rot_deg: f64,
+    pub side: String,
+    /// "where it is" for a part already on the board, or the pads it was put near.
+    pub basis: String,
 }
 
 /// A pad's copper outline as a rectangle in its own frame, primitives included.
@@ -89,22 +111,32 @@ fn point_in_poly(p: (f64, f64), poly: &[(f64, f64)]) -> bool {
     inside
 }
 
-/// The outline as one closed ring of points, from Edge.Cuts segments joined end to end.
-fn outline_ring(b: &Board) -> Vec<(f64, f64)> {
+/// Every loop of the outline as a ring of points, from Edge.Cuts segments joined end to end: the board's edge
+/// first (the loop of the largest area), then its cut-outs.
+fn outline_rings(b: &Board) -> Vec<Vec<(f64, f64)>> {
     let mut segs: Vec<((f64, f64), (f64, f64))> = b.outline.iter().map(|s| ((s.x0, s.y0), (s.x1, s.y1))).collect();
-    if segs.is_empty() {
-        return vec![];
-    }
-    let close = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).abs() < 1e-4 && (a.1 - b.1).abs() < 1e-4;
-    let first = segs.remove(0);
-    let mut ring = vec![first.0, first.1];
+    let close = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).abs() < 1e-2 && (a.1 - b.1).abs() < 1e-2;
+    let mut rings = vec![];
     while !segs.is_empty() {
-        let last = *ring.last().unwrap();
-        let Some(i) = segs.iter().position(|s| close(s.0, last) || close(s.1, last)) else { break };
-        let s = segs.remove(i);
-        ring.push(if close(s.0, last) { s.1 } else { s.0 });
+        let first = segs.remove(0);
+        let mut ring = vec![first.0, first.1];
+        loop {
+            let last = *ring.last().unwrap();
+            let Some(i) = segs.iter().position(|s| close(s.0, last) || close(s.1, last)) else { break };
+            let s = segs.remove(i);
+            ring.push(if close(s.0, last) { s.1 } else { s.0 });
+        }
+        rings.push(ring);
     }
-    ring
+    let area = |r: &Vec<(f64, f64)>| (0..r.len()).map(|i| { let (a, c) = (r[i], r[(i + 1) % r.len()]); a.0 * c.1 - c.0 * a.1 }).sum::<f64>().abs() / 2.0;
+    rings.sort_by(|a, c| area(c).total_cmp(&area(a)));
+    rings
+}
+
+/// The board's edge as one ring: the outline's largest loop. A cut-out drawn first in the file was taken for the
+/// board (review 26, 11).
+fn outline_ring(b: &Board) -> Vec<(f64, f64)> {
+    outline_rings(b).into_iter().next().unwrap_or_default()
 }
 
 /// Parts not where `[[place]]` puts them, for `pcb check` (review 17, 41).
@@ -342,4 +374,257 @@ pub fn run(l: &Loaded, only: &[String], work: &Path, out_path: &str) -> Result<R
         rep.warnings.push(warn("ripped", format!("{} segments and {} vias of {} removed with the moved parts; route them again", rep.ripped_segments, rep.ripped_vias, rep.ripped_nets.join(", "))));
     }
     Ok(rep)
+}
+
+/// True when two rectangles (x0, y0, x1, y1) come within `gap` of each other.
+fn rects_touch(a: (f64, f64, f64, f64), b: (f64, f64, f64, f64), gap: f64) -> bool {
+    a.0 < b.2 + gap && b.0 < a.2 + gap && a.1 < b.3 + gap && b.1 < a.3 + gap
+}
+
+/// True when a segment crosses or lies in a rectangle.
+fn seg_in_rect(s: &crate::board::Segment, r: (f64, f64, f64, f64)) -> bool {
+    // Liang-Barsky
+    let (dx, dy) = (s.x1 - s.x0, s.y1 - s.y0);
+    let (mut t0, mut t1) = (0.0f64, 1.0f64);
+    for (p, q) in [(-dx, s.x0 - r.0), (dx, r.2 - s.x0), (-dy, s.y0 - r.1), (dy, r.3 - s.y0)] {
+        if p.abs() < 1e-12 {
+            if q < 0.0 {
+                return false;
+            }
+        } else {
+            let t = q / p;
+            if p < 0.0 { t0 = t0.max(t) } else { t1 = t1.min(t) }
+        }
+    }
+    t0 <= t1
+}
+
+/// A footprint's extent on the board: its courtyard, or its pads when it has none.
+fn extent(f: &crate::board::Footprint) -> Option<(f64, f64, f64, f64)> {
+    let mut b = f.courtyard;
+    for (x, y) in f.pads.iter().flat_map(pad_corners) {
+        b = Some(match b {
+            Some(c) => (c.0.min(x), c.1.min(y), c.2.max(x), c.3.max(y)),
+            None => (x, y, x, y),
+        });
+    }
+    b
+}
+
+/// Nets a placement does not follow: ground by name, and any net with a zone, which reaches everywhere.
+fn everywhere(b: &Board, net: &str) -> bool {
+    let u = net.trim_start_matches('/').to_ascii_uppercase();
+    net.is_empty() || matches!(u.as_str(), "GND" | "AGND" | "DGND" | "PGND" | "VSS" | "GNDA" | "GNDD" | "EARTH") || b.zones.iter().any(|z| z.net == net)
+}
+
+/// `pcb place --suggest`: a `[[place]]` entry for every part without one (or for `only`). Nothing is written.
+pub fn suggest(l: &Loaded, only: &[String]) -> Result<Report> {
+    const GAP: f64 = 0.25;
+    const STEP: f64 = 0.5;
+    const REACH: f64 = 20.0;
+    /// From a part's extent to the board's edge: over JLCPCB's 0.3 mm copper-to-edge with room for the courtyard.
+    const EDGE: f64 = 0.5;
+    let p = &l.project;
+    let problems = crate::project::check(p);
+    if !problems.is_empty() {
+        return Err(refused("config", format!("{} problem(s) in {}: {}", problems.len(), l.path.display(), problems.join("; "))));
+    }
+    let b = Board::load(&l.board_path().to_string_lossy())?;
+    let rings = outline_rings(&b);
+    let ring = rings.first().cloned().unwrap_or_default();
+    if ring.len() < 3 {
+        return Err(refused("outline", "the board has no closed outline to place parts in".to_string()));
+    }
+    // an outline with a gap has no inside (review 26, 11)
+    if let Some((x, y)) = crate::check::open_outline_end(&b.outline) {
+        return Err(refused("outline", format!("the outline on Edge.Cuts is not closed: a line ends at ({x:.3}, {y:.3}) and nothing joins it")));
+    }
+    let cutouts = &rings[1..];
+    for r in only {
+        if b.footprint_by_ref(r).is_none() {
+            return Err(refused("unknown-ref", format!("--ref {r}: no such part on the board")));
+        }
+    }
+    let (bx0, by0, bx1, by1) = b.bbox();
+    let (cx, cy) = ((bx0 + bx1) / 2.0, (by0 + by1) / 2.0);
+    let has_rule: BTreeSet<&str> = p.place.iter().map(|x| x.reference.as_str()).collect();
+    let inside = |f: &crate::board::Footprint| f.pads.iter().any(|q| point_in_poly((q.x, q.y), &ring)) || (f.pads.is_empty() && point_in_poly((f.x, f.y), &ring));
+    let wanted = |f: &crate::board::Footprint| !has_rule.contains(f.reference.as_str()) && f.pads.iter().any(|q| !q.number.is_empty()) && (only.is_empty() || only.contains(&f.reference));
+    let mut rep = Report::default();
+    let side_of = |f: &crate::board::Footprint| if f.layer == "B.Cu" { "bottom" } else { "top" };
+    let r3 = |v: f64| (v * 1e3).round() / 1e3 + 0.0;
+
+    // what is in place: every part inside the outline, as (reference, box, bottom side)
+    let mut taken: Vec<(String, (f64, f64, f64, f64), bool)> = vec![];
+    // plated pads, which no part on either side may cover
+    let mut plated: Vec<(f64, f64, f64, f64)> = vec![];
+    // placed pads by net: (x, y, "REF.PAD", claimed by an earlier suggestion)
+    let mut by_net: BTreeMap<String, Vec<(f64, f64, String, bool)>> = BTreeMap::new();
+    let pad_box = |q: &Pad| {
+        let (xs, ys): (Vec<f64>, Vec<f64>) = pad_corners(q).into_iter().unzip();
+        (xs.iter().cloned().fold(f64::MAX, f64::min), ys.iter().cloned().fold(f64::MAX, f64::min), xs.iter().cloned().fold(f64::MIN, f64::max), ys.iter().cloned().fold(f64::MIN, f64::max))
+    };
+    for f in b.footprints.iter().filter(|f| inside(f)) {
+        if let Some(e) = extent(f) {
+            taken.push((f.reference.clone(), e, f.layer == "B.Cu"));
+        }
+        for q in &f.pads {
+            if q.kind == "thru_hole" || q.kind == "np_thru_hole" {
+                plated.push(pad_box(q));
+            }
+            if !everywhere(&b, &q.net) {
+                by_net.entry(q.net.clone()).or_default().push((q.x, q.y, format!("{}.{}", f.reference, q.number), false));
+            }
+        }
+        if wanted(f) {
+            let now = footprint::current(&sexpr::parse(&b.src[f.span.0..f.span.1])?);
+            rep.suggested.push(Suggested { reference: f.reference.clone(), at: [r3(now.x - cx), r3(cy - now.y)], rot_deg: now.phi, side: side_of(f).into(), basis: "where it is".into() });
+        }
+    }
+    let keepouts: Vec<(f64, f64, f64, f64)> = p.keepout.iter().filter(|k| k.forbid.iter().any(|x| x == "footprint")).map(|k| {
+        let g = k.grow_mm.unwrap_or(0.0);
+        (k.rect[0].min(k.rect[2]) - g, k.rect[1].min(k.rect[3]) - g, k.rect[0].max(k.rect[2]) + g, k.rect[1].max(k.rect[3]) + g)
+    }).collect();
+
+    // the parts beside the board: each as its pads about its origin with the turn taken out, and its half extent
+    struct Loose<'a> {
+        f: &'a crate::board::Footprint,
+        /// (net, x, y) about the origin, the footprint at angle 0
+        pads: Vec<(String, f64, f64)>,
+        half: (f64, f64),
+        /// Tried once and found no room: tried again when the others are placed and it has more pads to go by.
+        tried: bool,
+    }
+    let mut loose: Vec<Loose> = vec![];
+    for f in b.footprints.iter().filter(|f| !inside(f) && wanted(f)) {
+        let Some(e) = extent(f) else { continue };
+        let corners = [(e.0, e.1), (e.2, e.1), (e.2, e.3), (e.0, e.3)].map(|(x, y)| rotate(x - f.x, y - f.y, -f.rot));
+        // about the origin, so the box holds the part at any side
+        let half = corners.iter().fold((0.0f64, 0.0f64), |a, c| (a.0.max(c.0.abs()), a.1.max(c.1.abs())));
+        let pads = f.pads.iter().map(|q| {
+            let (x, y) = rotate(q.x - f.x, q.y - f.y, -f.rot);
+            (q.net.clone(), x, y)
+        }).collect();
+        loose.push(Loose { f, pads, half, tried: false });
+    }
+    loose.sort_by_key(|x| natural(&x.f.reference));
+
+    while !loose.is_empty() {
+        // next: the part with the largest share of its pads on nets that have a placed pad
+        let share = |x: &Loose| {
+            let n = x.pads.iter().filter(|q| by_net.get(&q.0).is_some_and(|v| !v.is_empty())).count();
+            (n as f64 / x.pads.len().max(1) as f64, n)
+        };
+        let Some((i, _)) = loose.iter().enumerate().filter(|(_, x)| share(x).1 > 0).max_by(|a, c| c.1.tried.cmp(&a.1.tried).then(share(a.1).partial_cmp(&share(c.1)).unwrap()).then(natural(&c.1.f.reference).cmp(&natural(&a.1.f.reference)))) else { break };
+        let mut x = loose.remove(i);
+        let bottom = x.f.layer == "B.Cu";
+        // the nearest placed pad of a net, one no earlier part was put beside when there is one
+        let nearest = |net: &str, at: (f64, f64)| -> Option<(f64, usize)> {
+            let v = by_net.get(net)?;
+            let free = v.iter().any(|q| !q.3);
+            v.iter().enumerate().filter(|(_, q)| !free || !q.3).map(|(k, q)| ((q.0 - at.0).hypot(q.1 - at.1), k)).min_by(|a, c| a.0.partial_cmp(&c.0).unwrap())
+        };
+        // start where the pads it connects to are, on average
+        let targets: Vec<(f64, f64)> = x.pads.iter().filter_map(|q| by_net.get(&q.0).map(|v| (v.iter().map(|t| t.0).sum::<f64>() / v.len() as f64, v.iter().map(|t| t.1).sum::<f64>() / v.len() as f64))).collect();
+        let near_pads: Vec<(f64, f64)> = x.pads.iter().filter_map(|q| {
+            let v = by_net.get(&q.0)?;
+            let c = targets[0];
+            nearest(&q.0, c).map(|(_, k)| (v[k].0, v[k].1))
+        }).collect();
+        let centre = if near_pads.is_empty() { targets[0] } else { (near_pads.iter().map(|t| t.0).sum::<f64>() / near_pads.len() as f64, near_pads.iter().map(|t| t.1).sum::<f64>() / near_pads.len() as f64) };
+        let start = (cx + ((centre.0 - cx) / STEP).round() * STEP, cy + ((centre.1 - cy) / STEP).round() * STEP);
+        let turns: Vec<f64> = if bottom { vec![x.f.rot.rem_euclid(360.0)] } else { vec![0.0, 90.0, 180.0, 270.0] };
+        let steps = (REACH / STEP) as i32;
+        let mut best: Option<(f64, (f64, f64), f64)> = None;
+        for ix in -steps..=steps {
+            for iy in -steps..=steps {
+                let at = (start.0 + ix as f64 * STEP, start.1 + iy as f64 * STEP);
+                for &phi in &turns {
+                    let (hx, hy) = if (phi / 90.0).round() as i32 % 2 == 0 { x.half } else { (x.half.1, x.half.0) };
+                    let bx = (at.0 - hx, at.1 - hy, at.0 + hx, at.1 + hy);
+                    // the cost: how far each pad is from the nearest placed pad of its net, a little for the distance
+                    // from the start so equal places settle near it
+                    let mut cost = 0.001 * (at.0 - start.0).hypot(at.1 - start.1);
+                    for q in &x.pads {
+                        let (dx, dy) = rotate(q.1, q.2, phi);
+                        if let Some((d, _)) = nearest(&q.0, (at.0 + dx, at.1 + dy)) {
+                            cost += d;
+                        }
+                    }
+                    if best.as_ref().is_some_and(|c| c.0 <= cost) {
+                        continue;
+                    }
+                    let grown = (bx.0 - EDGE, bx.1 - EDGE, bx.2 + EDGE, bx.3 + EDGE);
+                    // on the board and in none of its cut-outs: a part smaller than a cut-out fits inside one with
+                    // no outline line through it (review 26, 6)
+                    let fits = [(grown.0, grown.1), (grown.2, grown.1), (grown.2, grown.3), (grown.0, grown.3)].iter().all(|&c| point_in_poly(c, &ring) && !cutouts.iter().any(|h| h.len() >= 3 && point_in_poly(c, h)))
+                        && !b.outline.iter().any(|s| seg_in_rect(s, grown))
+                        && !taken.iter().any(|t| t.2 == bottom && rects_touch(t.1, bx, GAP))
+                        && !plated.iter().any(|t| rects_touch(*t, bx, GAP))
+                        && !keepouts.iter().any(|k| rects_touch(*k, bx, 0.0));
+                    if fits {
+                        best = Some((cost, at, phi));
+                    }
+                }
+            }
+        }
+        let Some((_, at, phi)) = best else {
+            if !x.tried {
+                x.tried = true;
+                loose.push(x);
+                continue;
+            }
+            rep.unsuggested.push(format!("{}: no free place within {REACH} mm of the pads it connects to", x.f.reference));
+            continue;
+        };
+        let (hx, hy) = if (phi / 90.0).round() as i32 % 2 == 0 { x.half } else { (x.half.1, x.half.0) };
+        taken.push((x.f.reference.clone(), (at.0 - hx, at.1 - hy, at.0 + hx, at.1 + hy), bottom));
+        // its pads are placed now; the pads it was put beside are spoken for
+        let mut beside = vec![];
+        let mut add = vec![];
+        for (k, q) in x.pads.iter().enumerate() {
+            let (dx, dy) = rotate(q.1, q.2, phi);
+            let here = (at.0 + dx, at.1 + dy);
+            if let Some((_, j)) = nearest(&q.0, here) {
+                beside.push((q.0.clone(), j));
+            }
+            if x.f.pads[k].kind == "thru_hole" {
+                let q0 = &x.f.pads[k];
+                let r = q0.w.max(q0.h) / 2.0;
+                plated.push((here.0 - r, here.1 - r, here.0 + r, here.1 + r));
+            }
+            if !everywhere(&b, &q.0) {
+                add.push((q.0.clone(), (here.0, here.1, format!("{}.{}", x.f.reference, x.f.pads[k].number), true)));
+            }
+        }
+        let mut names = vec![];
+        for (net, j) in beside {
+            let v = by_net.get_mut(&net).unwrap();
+            v[j].3 = true;
+            if !names.contains(&v[j].2) {
+                names.push(v[j].2.clone());
+            }
+        }
+        for (net, q) in add {
+            by_net.entry(net).or_default().push(q);
+        }
+        rep.suggested.push(Suggested { reference: x.f.reference.clone(), at: [r3(at.0 - cx), r3(cy - at.1)], rot_deg: phi, side: side_of(x.f).into(), basis: format!("near {}", names.join(", ")) });
+    }
+    for x in &loose {
+        rep.unsuggested.push(format!("{}: nothing placed connects to it but ground and poured nets", x.f.reference));
+    }
+    rep.suggested.sort_by_key(|s| natural(&s.reference));
+    for s in &rep.suggested {
+        rep.toml += &format!("[[place]]  # {}\nref = \"{}\"\nat = [{}, {}]\nrot_deg = {}\nside = \"{}\"\n\n", s.basis, s.reference, s.at[0], s.at[1], s.rot_deg, s.side);
+    }
+    if !rep.unsuggested.is_empty() {
+        rep.warnings.push(warn("unsuggested", format!("{} part(s) with no suggestion: {}", rep.unsuggested.len(), rep.unsuggested.join("; "))));
+    }
+    Ok(rep)
+}
+
+/// A reference by its letters, then its number: C2 before C10.
+fn natural(r: &str) -> (String, u64, String) {
+    let i = r.find(|c: char| c.is_ascii_digit()).unwrap_or(r.len());
+    (r[..i].to_string(), r[i..].parse().unwrap_or(0), r.to_string())
 }

@@ -39,7 +39,10 @@
      "drc_total_after",
      "fixed",
      "regressions",
-     "allowed"
+     "allowed",
+     "suggested",
+     "unsuggested",
+     "toml"
     ],
     "properties": {
      "written": {
@@ -101,6 +104,53 @@
       "items": {
        "type": "string"
       }
+     },
+     "suggested": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "required": [
+        "reference",
+        "at",
+        "rot_deg",
+        "side",
+        "basis"
+       ],
+       "properties": {
+        "reference": {
+         "type": "string"
+        },
+        "at": {
+         "type": "array",
+         "items": {
+          "type": "number"
+         },
+         "minItems": 2,
+         "maxItems": 2
+        },
+        "rot_deg": {
+         "type": "number"
+        },
+        "side": {
+         "enum": [
+          "top",
+          "bottom"
+         ]
+        },
+        "basis": {
+         "type": "string"
+        }
+       }
+      }
+     },
+     "unsuggested": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "toml": {
+      "type": "string"
      }
     }
    }

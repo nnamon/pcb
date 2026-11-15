@@ -190,7 +190,7 @@ fn main() -> Result<()> {
 
     // unit tests and the release binary every later step uses
     s.run("unit tests", "cargo", &["test", "--release", "--package", "pcb", "--quiet"]);
-    // lints, where the toolchain has clippy (the pinned image's minimal Rust profile does not)
+    // lints, where the toolchain has clippy (the pinned image has it from image 9)
     if Command::new("cargo").args(["clippy", "--version"]).output().is_ok_and(|o| o.status.success()) {
         s.run("clippy", "cargo", &["clippy", "--release", "--workspace", "--all-targets", "--quiet", "--", "-D", "warnings"]);
     } else {
