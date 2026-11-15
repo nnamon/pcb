@@ -435,6 +435,9 @@ pub struct Edge {
     pub max_mm: f64,
     /// Board left between each of the parts' holes and the nearest edge of any side, at least.
     pub min_web_mm: Option<f64>,
+    /// What the distance is measured from: "origin" (the default), the footprint's origin, or "body", the face of
+    /// its courtyard and pads nearest that edge. A body that reaches the edge or overhangs it is 0 mm away.
+    pub from: Option<String>,
     pub why: String,
 }
 
@@ -877,6 +880,9 @@ pub fn check(p: &Project) -> Vec<String> {
     for g in &p.edge {
         if !matches!(g.side.as_str(), "top" | "bottom" | "left" | "right") || !(g.max_mm > 0.0) || g.parts.is_empty() || g.why.trim().is_empty() || g.min_web_mm.is_some_and(|w| !(w > 0.0)) {
             e.push(format!("edge {:?}: side is top, bottom, left or right; needs parts, max_mm over 0 and a why", g.side));
+        }
+        if g.from.as_deref().is_some_and(|f| f != "origin" && f != "body") {
+            e.push(format!("edge {:?}: from is \"origin\" or \"body\"", g.side));
         }
     }
     for w in &p.waiver {

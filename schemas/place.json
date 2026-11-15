@@ -114,7 +114,8 @@
         "at",
         "rot_deg",
         "side",
-        "basis"
+        "basis",
+        "over_silk"
        ],
        "properties": {
         "reference": {
@@ -139,6 +140,9 @@
         },
         "basis": {
          "type": "string"
+        },
+        "over_silk": {
+         "type": "boolean"
         }
        }
       }

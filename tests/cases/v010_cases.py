@@ -250,9 +250,13 @@ want("suggest: every part beside the board has an entry or a reason, and the boa
 want("suggest: each entry says which pads it was put near", all(s["basis"].startswith("near ") and len(s["basis"]) > 6 for s in sug.values()), [s["basis"] for s in sug.values()][:5])
 open(p, "a").write("\n" + r["data"].get("toml", ""))
 r2 = run("place", "--project", d, "--work", os.path.join(d, "w3"))
-# silkscreen is not weighed, so a designator can land on a pad: the fixture allows that kind, and it is all that grows
 grew = [a for a in r2["data"].get("allowed", []) if not a.startswith(("silk_over_copper", "silk_overlap", "silk_edge_clearance"))]
 want("suggest: nothing grows in the DRC but silkscreen kinds the project allows", grew == [], grew)
+# 0.11.0: pads are kept off the silkscreen drawings in place (the fixture's designators are hidden, so it is the
+# drawings this tests; 0.10.0 put C3's pads under U2's outline). No entry is marked and no silkscreen kind grows
+silk_grew = [a for a in r2["data"].get("allowed", []) if a.startswith("silk")]
+marked = sorted(s["reference"] for s in sug.values() if s.get("over_silk"))
+want("suggest: no entry is marked over silkscreen and no silkscreen kind grows in the DRC", silk_grew == [] and marked == [], (silk_grew, marked))
 want("suggest: pcb place takes the entries as they are, with no DRC regression", r2["outcome"] == "done" and sorted(r2["data"].get("moved", [])) == sorted(sug) and r2["data"].get("regressions") == [], (r2.get("outcome"), r2.get("error"), r2["data"].get("regressions")))
 # read back with pcbnew: every part put somewhere has a pad within 5 mm of a pad of its net on another part
 code = """
@@ -287,6 +291,51 @@ r = run("place", "--project", d, "--suggest", "--ref", "NOPE1")
 want("suggest: an unknown --ref is refused", err(r) == "unknown-ref", r)
 r = run("place", "--project", d, "--suggest", "--out", os.path.join(d, "x.kicad_pcb"))
 want("suggest: --out is refused, since nothing is written", err(r) == "usage", r)
+
+# source: review 27, 1: with every designator showing at 1 mm above its part, suggested pads lay on the letters of
+# designators (the rule's box was 0.8 of the text height, KiCad's letters reach higher), with no entry marked.
+# The entries not marked over silkscreen must add no silk_over_copper, by KiCad's DRC
+d = copy("suggest_shown")
+p = os.path.join(d, "pcb.toml")
+blocks = re.split(r"(?m)^(?=\[\[place\]\])", open(p).read())
+kept = []
+for b in blocks:
+    m = re.search(r'ref\s*=\s*"(\w+)"', b) if b.startswith("[[place]]") else None
+    if m and re.match(r"(C|R|D)\d+$", m.group(1)):
+        rest = re.split(r"(?m)^(?=\[)", b[len("[[place]]"):], maxsplit=1)
+        kept.append(rest[1] if len(rest) > 1 else "")
+    else:
+        kept.append(b)
+open(p, "w").write("".join(kept))
+board = os.path.join(d, "board.kicad_pcb")
+run("sync", "--project", d, "--work", os.path.join(d, "w1"))
+run("place", "--project", d, "--work", os.path.join(d, "w2"))
+show = """
+b = pcbnew.LoadBoard(sys.argv[1]); FM = pcbnew.FromMM
+for f in b.GetFootprints():
+    xs = []; ys = []
+    for q in f.Pads():
+        r = q.GetBoundingBox(); xs += [r.GetLeft(), r.GetRight()]; ys += [r.GetTop(), r.GetBottom()]
+    if not xs: continue
+    t = f.Reference(); t.SetVisible(True); t.SetLayer(pcbnew.B_SilkS if f.GetLayer() == pcbnew.B_Cu else pcbnew.F_SilkS)
+    t.SetTextSize(pcbnew.VECTOR2I(FM(1), FM(1))); t.SetTextThickness(FM(0.15))
+    t.SetHorizJustify(pcbnew.GR_TEXT_H_ALIGN_CENTER); t.SetVertJustify(pcbnew.GR_TEXT_V_ALIGN_CENTER); t.SetTextAngleDegrees(0)
+    t.SetPosition(pcbnew.VECTOR2I((min(xs) + max(xs)) // 2, min(ys) - FM(0.9)))
+pcbnew.SaveBoard(sys.argv[1], b)
+print(json.dumps(len(b.GetFootprints())))
+"""
+k = subprocess.run([sys.executable, "-c", "import sys, json, pcbnew\n" + show, board], capture_output=True, text=True)
+r = run("place", "--project", d, "--suggest")
+sug = r["data"].get("suggested", [])
+marked = sorted(s["reference"] for s in sug if s.get("over_silk"))
+codes = [w["code"] for w in r.get("warnings", [])]
+print("     with 1 mm designators showing:", len(sug), "entries,", len(marked), "marked over silkscreen:", marked)
+want("suggest: with designators showing, the entries marked over silkscreen are warned of", k.returncode == 0 and len(sug) >= 25 and (("over-silk" in codes) == bool(marked)), (k.stderr[-300:], len(sug), marked, codes))
+clear = [s for s in sug if not s.get("over_silk")]
+open(p, "a").write("\n" + "".join(f'[[place]]\nref = "{s["reference"]}"\nat = [{s["at"][0]}, {s["at"][1]}]\nrot_deg = {s["rot_deg"]}\nside = "{s["side"]}"\n\n' for s in clear))
+r2 = run("place", "--project", d, "--work", os.path.join(d, "w3"))
+over = [a for a in r2["data"].get("allowed", []) + r2["data"].get("regressions", []) if a.startswith("silk_over_copper")]
+want("suggest: the entries not marked put no pad under a designator or drawing (KiCad's DRC)", r2["outcome"] == "done" and len(clear) >= 10 and sorted(r2["data"].get("moved", [])) == sorted(s["reference"] for s in clear) and over == [], (r2.get("outcome"), r2.get("error"), len(clear), over))
 
 print(f"{len(fails)} failed" if fails else "all ok")
 sys.exit(1 if fails else 0)

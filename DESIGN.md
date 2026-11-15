@@ -130,7 +130,7 @@ Built by the end of M3: `roundtrip`, `info`, `import-tscircuit`, `render`, `doct
 | `[outline]` | `rect_mm`, or `file` (GeoJSON, mm, y up about the outline's centre) and `key` | M4 sync, for a new board |
 | `[[place]]` | `ref`, `at` (centred frame, mm, y up), `rot_deg`, `side` (default `top`), `locked` | M4 place; check's `stale` |
 | `[[near]]` | `part`, `to` (`REF.PAD`), `max_mm`, `why` | M5a check |
-| `[[edge]]` | `side` (`top`, `bottom`, `left`, `right`, as drawn), `parts`, `max_mm`, `min_web_mm`, `why` | M5a check |
+| `[[edge]]` | `side` (`top`, `bottom`, `left`, `right`, as drawn), `parts`, `max_mm`, `min_web_mm`, `from` (`origin`, the default, or `body`), `why` | M5a check |
 | `[quality]` | `power_width_mm`, `max_detour`, `max_vias_two_pad`, `max_segments_per_10mm`, `max_widths`, `max_broadside_mm`, `max_small_pour_pieces`, `max_decap_loop_mm`, `max_unreferenced_mm` | M5a quality, check |
 | `[finish]` | `mask`, `silk`, `copper` | 0.4.2 release, render `--look`; check's `spec` |
 | `[drawing]` | title block and notes, `[[drawing.leader]]`, `[[drawing.outline]]`, `[drawing.section]` (`docs/drawing-standard.md`) | M4 drawing |
@@ -260,7 +260,7 @@ Routing (M5a): `pcb route --project` reads net classes. A `critical` net is the 
 
 Route quality (`src/quality.rs`) works from the board's lists of tracks, vias, pads and zone fills; it needs no copper graph. Without one it cannot see whether a track has ground beneath it, or whether tracks sit at minimum spacing where there was room to spread.
 
-Silkscreen (M5a): `silk-owner` takes each footprint's visible Reference on a silkscreen layer, at the footprint's position plus the field's offset turned by the footprint's angle, and compares the gap to its own pads with the gap to every other part's pads on that side; 0.05 mm nearer another part is a finding. From 0.8.0 the gap is measured from the text's middle, not its anchor (a justified text runs from its anchor, the other way when mirrored on the back, and KiCad draws it upright; measured against pcbnew 10.0.8), and a text that lies over another part's pad while clear of its own part's pads is a finding too. The text's width is taken as one character width per letter. Two cases are not told apart: a text with "keep upright" off, which can run the other way from its anchor, and a top- or bottom-justified text, whose middle is half its height off (review 24, 11). Hidden references are skipped, so a board whose designators are artwork gets no judgement here: its reviewer still checks them by eye. KiCad's own text is also held to the fab file's height and stroke.
+Silkscreen (M5a): `silk-owner` takes each footprint's visible Reference on a silkscreen layer, at the footprint's position plus the field's offset turned by the footprint's angle, and compares the gap to its own pads with the gap to every other part's pads on that side; 0.05 mm nearer another part is a finding. From 0.8.0 the gap is measured from the text's middle, not its anchor (a justified text runs from its anchor, the other way when mirrored on the back, and KiCad draws it upright; measured against pcbnew 10.0.8), and a text that lies over another part's pad while clear of its own part's pads is a finding too. The text's width was taken as one character width per letter until 0.11.0, which takes it from the stroke font's letters. Until 0.10.0 two cases were not told apart: a text with "keep upright" off, which can run the other way from its anchor, and a top- or bottom-justified text, whose middle is half its height off (review 24, 11). Hidden references are skipped, so a board whose designators are artwork gets no judgement here: its reviewer still checks them by eye. KiCad's own text is also held to the fab file's height and stroke.
 
 The write gate (`src/gate.rs`) judges a copy of the board without the silkscreen shapes of `pcb:art:` groups (`art::without_surface_art`), before and after. `pcb art` uses `Gate::begin_with_art` and judges the board as it is. Mask and copper artwork always stay, since new copper is judged against both (review 21, 1).
 
@@ -418,10 +418,10 @@ A path's length is the parts of tracks it uses, plus 1.6 mm for each via and the
 | Measure | Where | What it judges |
 | --- | --- | --- |
 | `via-current` | `pcb check`, a finding of its own | For each net with `current_a`: the vias are grouped by the two pieces of copper they join (the pieces left when every via is taken out). A group whose removal parts the net's pads is the only copper between them, so all the current between those pads crosses it. A fill counts as a piece of copper, so a supply that goes down one via into a pour is judged. The group carries the sum of its vias: IPC-2221 at a 10 °C rise for a wall of the hole's circumference by 18 µm of plating (1.41 A for a 0.3 mm hole). Less than `current_a` is a finding at the first via. `current_a` is held against every branch of the net, so a pull-up reached through one via on a 2 A net is a finding to waive |
-| Decoupling loop | `pcb check`, `quality` item `decap-loop <IC> <NET>`, limit `[quality] max_decap_loop_mm` | For each IC supply net with capacitors to ground on it (the `decoupling` rule's reading of the netlist): over those capacitors, the least of the path from the capacitor's supply pad to the IC's nearest pin on the net plus the path from its ground pad to the IC's nearest ground pin. On paddle-keyer as `pcb` laid it the three loops are 9.5 to 11.5 mm |
+| Decoupling loop | `pcb check`, `quality` item `decap-loop <IC> <NET>`, limit `[quality] max_decap_loop_mm` | For each IC supply net with capacitors to ground on it (the `decoupling` rule's reading of the netlist): for each of the IC's supply pins on the net, the least over those capacitors of the path from the capacitor's supply pad to that pin plus the path from its ground pad to the IC's nearest ground pin. The net's loop is its worst pin's (0.11.0; before, the nearest pin of all was taken). On paddle-keyer as `pcb` laid it the loops are 9.2 mm (U2), 23.9 mm (U1's DVDD, pin 23) and 38.9 mm (U1's V3V3, pin 48); by the nearest pin they read 9.5 to 11.5 mm |
 | Unreferenced | `pcb quality` (`data.unreferenced`), `quality` item `unreferenced <NET>`, limit `[quality] max_unreferenced_mm` | For each net of class `critical`: its track on the front and back layers, sampled every 0.25 mm, and the length with no fill of a ground net on the next layer in. On a board with no ground fill all of it counts. A critical net with no outer-layer track is not listed |
 
-Not judged: current shared between groups of vias that join different pieces of copper (two paths of one via each pass, since neither alone parts the pads), heat, and how far a return current must go round a gap. The loop is per supply net, not per supply pin, and a capacitor of another IC on the same net can be the nearest. An IC is not measured, and nothing says so, when the project has no netlist, the netlist gives no pin names or types, its capacitor's ground net is not one of its own ground nets, or the copper is not joined.
+Not judged: current shared between groups of vias that join different pieces of copper (two paths of one via each pass, since neither alone parts the pads), heat, and how far a return current must go round a gap. A capacitor of another IC on the same net can be a pin's nearest. An IC is not measured, and nothing says so, when the project has no netlist, the netlist gives no pin names or types, its capacitor's ground net is not one of its own ground nets, or the copper is not joined.
 
 ## Values in the circuit, and thermal pads (0.9.0)
 
@@ -473,7 +473,7 @@ Writes nothing; prints `[[place]]` entries (`data.suggested`, `data.toml`). A pa
 3. **Search:** every point of a 0.5 mm grid within 20 mm of the middle of those nearest pads, at the four quarter turns (a bottom-side part keeps its turn). The cheapest place that fits wins.
 4. **Fit:** the part's extent (courtyard and pads, taken about its origin so it holds at any turn) keeps 0.25 mm from every placed part's extent on its side, 0.5 mm from the board's edge (the outline's largest loop) and from its cut-outs (the other loops), inside of none of them, and stays off plated and unplated holes and `[[keepout]]`s that forbid footprints. An outline that is not closed is refused (`outline`).
 
-Ground by name and any net with a zone are not followed. A part with no other connection, or with no room on a first and a second try, is named in warning `unsuggested`. It weighs nothing but connection and room: the result is a first layout to correct, not one to order. Silkscreen is not weighed, so a part's pad can land under a neighbour's designator. On the paddle-keyer with its 31 resistors, capacitors and LED unplaced, all 31 got a place and `pcb place` took them with no DRC regression; two `silk_over_copper` items appeared, a kind that fixture allows and `pcb check` reports. Half the parts had a pad within 1.6 mm of a placed pad of its net (the farthest 11.7 mm, on a 15 mm wide board that is nearly full).
+Ground by name and any net with a zone are not followed. A part with no other connection, or with no room on a first and a second try, is named in warning `unsuggested`. It weighs connection, room and silkscreen (0.11.0, below), nothing else: the result is a first layout to correct, not one to order. On the paddle-keyer with its 31 resistors, capacitors and LED unplaced, all 31 got a place and `pcb place` took them with no DRC regression and no new silkscreen item (0.10.0 left two `silk_over_copper`). Half the parts had a pad within 1.6 mm of a placed pad of its net (the farthest 11.7 mm, on a 15 mm wide board that is nearly full).
 
 ### Findings closed
 
@@ -491,7 +491,79 @@ Ground by name and any net with a zone are not followed. A part with no other co
 
 Also: the test image (9) has clippy, and `cargo xtask test` runs it with `-D warnings`. The fab files' comments give JLCPCB's present minimum track and gap (0.10 mm on 1 and 2 layers, 0.09 mm on more, at 1 oz; read 15 Nov 2026). The project's limit stays 0.15 mm.
 
-Not closed: a `[[edge]]` distance is still from the footprint's origin; a staged run with `--width`, a net with a zone left open by the router (`plane-open`), a 4-layer stack in the copper graph and an IC with several supply pins still have no board-level case.
+Not closed in 0.10.0, closed in 0.11.0 (next section): a `[[edge]]` distance from the footprint's origin only; no board-level case for a staged run with `--width`, a net with a zone left open by the router (`plane-open`), a 4-layer stack in the copper graph or an IC with several supply pins.
+
+## The body, the worst pin and the silkscreen (0.11.0)
+
+What 0.10.0 listed as not done. Source: review 26 and README's known limits. A new MINOR: `decap-loop`, `silk-owner` and `pcb place` can judge a board differently.
+
+### `[[edge]] from = "body"`
+
+`from = "origin"` (the default) measures from the footprint's origin, as before. `from = "body"` measures from the face of the part's extent nearest the named edge: the extent is the box about its courtyard and pads, and the distance is the origin's distance less how far the box reaches towards the edge, never under 0. A body that reaches or overhangs the edge is 0 mm from it. A part whose origin is past the board's outer edge is still on the board while its body reaches back over the edge by more than that; an origin in a window or notch is outside the outline, whatever the body. The ray is the one through the origin, so on a notched outline a wide body is judged at its middle.
+
+### The decoupling loop, per supply pin
+
+`copper::decap_loops` measures each of an IC's supply pins on a net to its nearest capacitor and reports the worst pin; the finding names the pin when the IC has more than one supply pin on the net. The supply pins are the ones that make the net a supply by the `decoupling` rule (type `power_in`, or a supply name); an enable or strap pin tied to the rail is not measured (review 27, 3). "Nearest" is the capacitor of least supply path plus ground return. Before, the nearest pin of all was taken, so an IC with a supply pin on each side and one capacitor beside the first passed. A pin of several pads is its nearest pad. A pin no copper joins to any capacitor is not measured: that is DRC's `unconnected_items`. The item stays `decap-loop <IC> <NET>`, so a waiver still matches.
+
+### Designator width and height
+
+`silk-owner` took a designator's width as one width setting per letter, and the middle of a top- or bottom-justified one as 0.622 of its height from the anchor. Both now follow pcbnew's text box:
+
+- **Width** (`check::text_width`): KiCad's stroke font advances each letter by its own width (`I` 10/21 of the width setting, `W` 24/21, a digit 20/21). The table of the 95 ASCII advances was measured with pcbnew 10.0.8 as the width of `AxxA` less `AxA`, and review 27 found all 95 the same. The box is the advances plus three strokes less a fifth of the width setting.
+- **Height:** the middle of a top- or bottom-justified text is 0.442 of its height plus 1.2 strokes from its anchor, which is 0.622 of the height at a stroke of 0.15 of it.
+
+Against pcbnew's text box (`tests/bench/text_middle.py`, seven seeds on paddle-keyer v1.0.0's 56 parts, 392 designators at each setting), the worst distance from the rule's middle to the box's centre:
+
+| Height, width, stroke (mm) | 0.10.0's rule | 0.11.0 |
+| --- | --- | --- |
+| 0.6, 0.6, 0.09 | 0.27 mm | 0.01 mm |
+| 1, 1, 0.15 | 0.45 mm | 0.02 mm |
+| 1, 1, 0.10 | not measured | 0.02 mm |
+| 1, 1, 0.20 | not measured | 0.02 mm |
+| 1, 1, 0.25 | not measured | 0.02 mm |
+| 1, 2, 0.15 | not measured | 0.02 mm |
+| 2, 1, 0.15 | not measured | 0.05 mm |
+| 1.5, 1.5, 0.15 | not measured | 0.03 mm |
+| 1.5, 1.5, 0.225 | 0.67 mm | 0.03 mm |
+| 2, 2, 0.30 | not measured | 0.04 mm |
+| 2, 2, 0.20 | not measured | 0.05 mm |
+
+The 0.10.0 column is review 27's run of this bench with the old width line. Review 26's 0.24 mm and 0.37 mm were from another sample. A designator in another font (`face`), or in bold, is placed as if in the plain stroke font: pcbnew's box of bold 1 mm text is 0.15 mm wider (review 27, not followed up).
+
+### `pcb place --suggest` and the silkscreen
+
+A place is clear of silkscreen when, with 0.15 mm between:
+
+- none of the part's copper pads touches the box of a designator in place on its side, or the ink of a line of a silkscreen drawing in place on its side;
+- the part's own designator is on the board and touches no pad or designator in place, and its own drawing touches no pad in place.
+
+A designator is the box about the text `silk-owner` reads (`check::RefText`), grown by 0.3 of the text's height: the points span 0.8 of the height, and KiCad's letters reach 0.67 of it above the middle (review 27, 1: with the shorter box, pads lay on the letters of 1 mm designators). Drawings are the footprint's `fp_line`, `fp_rect` and `fp_poly` as drawn, an arc in eight pieces and a circle by the square about it, each with half its stroke. Parts suggested earlier in the run count as in place.
+
+The search keeps two best places, the best clear one and the best of all. The clear one wins unless it puts the part's pads more than 3 mm farther from theirs in total. Then the nearer place is given, `over_silk` is true, the entry's comment says to move a designator, and warning `over-silk` names the parts. `pcb place` rejects such an entry as a `silk_over_copper` regression unless the project allows that kind, so the designator is moved first or the place changed; the unmarked entries can be pasted and placed without them.
+
+On the paddle-keyer fixture as it is (every designator hidden) no entry is marked and no silkscreen kind grows. With every designator shown at 1 mm above its part, 17 of 31 entries are marked; the 14 that are not were placed with no `silk_over_copper` added (`v010_cases.py`).
+
+`pcb place` itself now refuses a pad in a cut-out of the outline (`off-board`): only the board's own loop was tested, so a part in a slot or window was taken as placed.
+
+### Courtyards
+
+A footprint's courtyard box (`Footprint.courtyard`, used by `[[edge]] from = "body"`, `--suggest` and `pcb place`'s plated-pad check) took a rectangle as two opposite corners and a circle as one point of its rim. A rectangle is now its four corners and a circle the square about it, so the box is right at any turn (review 27, 4: a 7 mm circle read 8.0 mm from one edge and 14.5 mm from the opposite one).
+
+### What was tested for the first time
+
+| Path | Case |
+| --- | --- |
+| A staged route with `--width` | `route_cases.py`, `staged_width` (Freerouting) |
+| `plane-open` | `route_cases.py`, `plane_open_reported` and `plane_closed_silent` |
+| A kept track cut by stage 2 against `--max-cross-mm` | `route_cases.py`, `staged_kept_piece_is_not_a_cross_run` (14.2 mm; with the rule off it reads 28.2 mm and is rejected) and `staged_cross_run_over_cap` |
+| A 4-layer stack in the copper graph | `v011_cases.py`: a path over In1 between two vias, and vias that stop at In1 not joining In2; unit test `a_via_joins_only_the_layers_its_barrel_reaches` |
+| An IC with several supply pins | `v011_cases.py` and unit test `the_decoupling_loop_is_the_worst_supply_pins` |
+| A cut-out drawn before the outline, for `pcb place` | `v011_cases.py` |
+| A real part of several units | `v011_cases.py` on NE5532DR (C7426, fetched 15 Nov 2026, saved in `tests/lib/symbol/`): two units, the supply pins in the first; a schematic with both units gives KiCad one part of eight pins, and `pcb sync` takes it |
+
+Of eight common multi-unit ICs fetched that day (LM324 twice, 74HC00 twice, LM339, 74HC14, TL074, NE5532), JLCPCB draws only the NE5532 as units; the others are one drawing of 14 pins.
+
+Not done: `--suggest` still knows nothing of heat, noise or reach. `from = "body"` uses a box, so a round or L-shaped body is measured by its box. `pcb symbol` pins stay `passive`. Review 27's findings and what was done about each are in `docs/reviews/27_0.11.0.md`.
 
 ## Bottom-side assembly (0.8.0)
 

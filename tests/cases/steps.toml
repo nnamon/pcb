@@ -85,6 +85,12 @@ run = ["tests/cases/v010_cases.py", "{pcb}", "{work}"]
 covers = ["parts", "symbol", "place"]
 
 [[step]]
+id = "v011_cases"
+name = "0.11.0 cases: edge from the body, decoupling loop per pin, four layers, suggest and silkscreen, two-unit symbol"
+run = ["tests/cases/v011_cases.py", "{pcb}", "{work}"]
+covers = ["check", "place", "symbol"]
+
+[[step]]
 id = "route_cases"
 name = "route edge cases"
 run = ["tests/cases/route_cases.py", "{pcb}", "{jar}", "{work}"]

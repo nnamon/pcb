@@ -47,7 +47,7 @@ Every `pcb` error and warning carries one of these codes (see `src/contract.rs` 
 | `locked` | refused | `pcb sync` or `pcb place` would remove, replace or move a locked part | Unlock it, or change the circuit or the place |
 | `unknown-ref` | refused | `pcb place`: a `[[place]]` or `--ref` names a part the board does not have | Run `pcb sync` first; check the reference |
 | `side` | refused | `pcb place`: an assembled part placed on a side the assembler does not place | Move it, or change `[assembly] machine_sides` |
-| `off-board` | refused | `pcb place`: a pad's centre would be outside the outline | Change the place |
+| `off-board` | refused | `pcb place`: a pad's centre would be outside the outline, or in a cut-out of it | Change the place |
 | `keepout` | refused | `pcb place`: a part's pads would fall in a `[[keepout]]` that forbids footprints | Change the place or the keep-out |
 | `plated-pad` | refused | `pcb place`: a part would cover a plated through-hole pad of a part on the other side | Move one of them |
 | `parts-cache` | refused | `pcb sync`, `pcb parts` or `pcb symbol`: a part's EasyEDA data is missing from `parts/` or does not convert | Run `pcb parts --live`, or `pcb symbol CODE --live` |
@@ -90,6 +90,7 @@ Every `pcb` error and warning carries one of these codes (see `src/contract.rs` 
 | `join-outside-region` | route | The router joined tracks wholly outside the region in their middle; they were left unsplit |
 | `unplaced` | sync, place | Parts added beside the board, or with no `[[place]]` and off the board |
 | `ripped` | place | Tracks and vias on a moved part's pads were removed; route those nets again |
+| `over-silk` | place --suggest | Parts given a place where their pads or silkscreen meet silkscreen or pads already there, because every clear place was over 3 mm farther from their connections. `pcb place` rejects such an entry as a `silk_over_copper` regression: move the designators there first, or choose another place |
 | `unsuggested` | place --suggest | Parts it found no place for: connected only to ground and poured nets, or with no room within 20 mm of the pads they connect to. Place them by hand |
 | `symbol-partial` | symbol | A symbol was written without some of JLCPCB's drawing (curves), with pins off KiCad's 1.27 mm grid, or with a pin whose direction was taken from its rotation because JLCPCB's symbol draws no line for it; the pins and names are complete. Tidy it in KiCad's symbol editor |
 | `buy-ahead` | parts, release | A part's JLCPCB stock is under 20 times the order's need, or under 1000 |

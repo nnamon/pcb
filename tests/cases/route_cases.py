@@ -2,6 +2,7 @@
 checks the command's outcome; every result it writes is then checked by tests/oracles/verify_route.py.
 
 Usage: python3 route_cases.py pcb-binary freerouting.jar workdir
+  ROUTE_ONLY=name,name: run those cases alone
 Prints one JSON summary; exit 1 on any failure.
 """
 import hashlib
@@ -71,6 +72,8 @@ CASES = {
     "staged_first_layer_enough": ("base", ["--nets", "N", "--staged"], "done", None, ("", "N")),
     "staged_second_stage": ("four", ["--nets", "N", "--staged", "--layers", "F.Cu,In1.Cu,In2.Cu,B.Cu"], "done", None, ("", "N")),
     "staged_cross_capped": ("four", ["--nets", "N", "--staged", "--layers", "F.Cu,In1.Cu,In2.Cu,B.Cu", "--max-cross-mm", "1"], "rejected", None, None),
+    # 0.11.0 (review 22, 7 left it untested): a staged run with --width. Stage 2 lays N on an inner layer at 0.3 mm
+    "staged_width": ("four", ["--nets", "N", "--staged", "--layers", "F.Cu,In1.Cu,In2.Cu,B.Cu", "--width", "N=0.3"], "done", None, ("", "N", "N=0.3")),
     "staged_one_layer_refused": ("base", ["--nets", "N", "--staged", "--layers", "F.Cu"], "refused", "two or more", None),
 }
 PREWIRE = {
@@ -91,6 +94,7 @@ LAYER_CHECKS = {
     "layers_outer_only": ({"F.Cu", "B.Cu"}, False),
     "layers_inner_allowed": ({"F.Cu", "In1.Cu", "In2.Cu", "B.Cu"}, True),
     "staged_second_stage": ({"F.Cu", "In1.Cu", "In2.Cu", "B.Cu"}, True),
+    "staged_width": ({"F.Cu", "In1.Cu", "In2.Cu", "B.Cu"}, True),
 }
 LAYER_PROBE = """
 import json, sys, pcbnew
@@ -187,6 +191,10 @@ L_HOLE = ('\t(zone (net "L") (layer "F.Cu") (uuid "11111111-2222-3333-4444-55555
           '(min_thickness 0.25) (fill (thermal_gap 0.5) (thermal_bridge_width 0.5)) (polygon (pts (xy 42 17) (xy 48 17) (xy 48 31) (xy 42 31))) '
           '(polygon (pts (xy 43 26) (xy 47 26) (xy 47 29.5) (xy 43 29.5))))\n')
 both = lambda *w: {"route_region": list(w), "route_open": list(w)}
+G3_NO_VIA = '\t(footprint "x" (layer "F.Cu") (at 55 37) (property "Reference" "G3" (at 0 -2 0) (layer "F.SilkS") (hide yes)) (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu" "F.Mask") (net "GND")))\n'
+N_BACK = ('\t(via (at 20 15) (size 0.8) (drill 0.4) (layers "F.Cu" "B.Cu") (net "N"))\n\t(via (at 40 15) (size 0.8) (drill 0.4) (layers "F.Cu" "B.Cu") (net "N"))\n'
+          '\t(segment (start 20 15) (end 34 15) (width 0.2) (layer "B.Cu") (net "N"))\n')
+N_JOIN = "N:B.Cu:0.2:40,15;37,12;30,12;30,15"
 M1_CASES = {
     # review 8, 1 to 3 and 15: prewired copper on a ripped net is kept; --width twice is refused (Freerouting)
     "r08_prewired_set_width_survives_rip": ("base", "", ["--rip", "W", "--nets", "W"], [{"op": "set_width", "net": "W", "layer": "F.Cu", "start": [15, 10], "end": [30, 10], "from": 0.4, "to": 0.5}], None, None,
@@ -213,6 +221,23 @@ M1_CASES = {
     # rejects. The clean first attempt is kept (only the first two of the sorted runs used to reach the gate)
     "r24_clean_attempt_kept": ("base", "", ["--attempts", "3"], None, {"route_region": [], "route_region2": [N_SHORT], "route_region3": [N_SHORT]}, "10",
                                lambda js, data, dest, files: (js["outcome"] == "done" and len(data.get("attempts", [])) == 3 and data.get("attempt_used") == 0 and not any(f.startswith("out.rejected") for f in files)) or f"{js['outcome']} attempts {data.get('attempts')} used {data.get('attempt_used')} {files}"),
+    # 0.11.0 (review 23, 3 had a unit of code and no case): GND has a zone on the back and a pad, G3, with no via
+    # to it. The router lays nothing for a zone's net, so the run is done and says GND is open
+    "plane_open_reported": ("gzone", G3_NO_VIA, ["--nets", "N"], None, {"route_region": [N_OK]}, "10",
+                            lambda js, data, dest, files: (js["outcome"] == "done" and data.get("plane_open") == ["GND"] and "plane-open" in [w["code"] for w in js.get("warnings", [])] and "GND" not in data.get("still_open", [])) or f"{js['outcome']} plane_open {data.get('plane_open')} open {data.get('still_open')} {js.get('warnings')}"),
+    # the same board without G3: nothing is open, and nothing is said
+    "plane_closed_silent": ("gzone", "", ["--nets", "N"], None, {"route_region": [N_OK]}, "10",
+                            lambda js, data, dest, files: (js["outcome"] == "done" and not data.get("plane_open") and "plane-open" not in [w["code"] for w in js.get("warnings", [])]) or f"{js['outcome']} plane_open {data.get('plane_open')}"),
+    # 0.11.0 (review 21, 11 and review 26, 12: a unit test only): --staged with a kept N track on the back from
+    # (20,15) to (34,15), a via at each N pad. Stage 1 lays nothing; stage 2 lays 14.2 mm on the back from N2's via
+    # to the middle of the kept track, which is cut there. The piece from (20,15) to (30,15) shares an end with the new
+    # copper and is not new: the run off the first layer is 14.2 mm, not 28.2 with both pieces, and a 15 mm cap passes
+    "staged_kept_piece_is_not_a_cross_run": ("base", N_BACK, ["--nets", "N", "--staged", "--layers", "F.Cu,B.Cu", "--max-cross-mm", "15"], None, {"route_region": [], "route_open": [], "stage2_route_region": [N_JOIN], "stage2_route_open": [N_JOIN]}, "10",
+                                             lambda js, data, dest, files: (js["outcome"] == "done" and data.get("split_tracks") == 1 and list(data.get("cross_runs_mm") or {}) == ["N"] and abs(data["cross_runs_mm"]["N"] - (3 * 2 ** 0.5 + 10)) < 0.01
+                                                                            and m1_has(dest, "N", (20.0, 15.0), (30.0, 15.0))) or f"{js['outcome']} {js.get('error')} split {data.get('split_tracks')} runs {data.get('cross_runs_mm')} regressions {data.get('regressions')} N: {m1_segs(dest, 'N')}"),
+    # the same with a 14 mm cap: the new run is over it, and the result is rejected
+    "staged_cross_run_over_cap": ("base", N_BACK, ["--nets", "N", "--staged", "--layers", "F.Cu,B.Cu", "--max-cross-mm", "14"], None, {"route_region": [], "route_open": [], "stage2_route_region": [N_JOIN], "stage2_route_open": [N_JOIN]}, "10",
+                                  lambda js, data, dest, files: (js["outcome"] == "rejected" and any("crossing N: 14.2 mm" in x for x in data.get("regressions", [])) and "out.kicad_pcb" not in files) or f"{js['outcome']} {data.get('regressions')} {files}"),
     # review 9, check 3: prewire protection through --rip (p1 and p2 with Freerouting)
     "r09_p1_set_width_middle_track": ("base", "", ["--rip", "W", "--nets", "W"], [{"op": "set_width", "net": "W", "layer": "F.Cu", "start": [30, 10], "end": [38, 10], "to": 0.5, "from": 0.4}], None, "120",
                                       lambda js, data, dest, files: m1_has(dest, "W", (30.0, 10.0), (38.0, 10.0), 0.5) or f"W: {m1_segs(dest, 'W')}"),  # source: review 9, p1_set_width_middle_track
@@ -301,6 +326,15 @@ if __name__ == "__main__":
     pcb, jar, work = sys.argv[1:4]
     os.makedirs(work, exist_ok=True)
     results = {}
+    # ROUTE_ONLY=name,name runs those cases alone, for work on one case; the suite runs them all
+    only = [x for x in os.environ.get("ROUTE_ONLY", "").split(",") if x]
+    unknown = [x for x in only if x not in CASES and x not in M1_CASES]
+    if unknown:
+        sys.exit(f"ROUTE_ONLY names no case: {unknown}")
+    if only:
+        CASES = {k: v for k, v in CASES.items() if k in only}
+        for k in [k for k in M1_CASES if k not in only]:
+            del M1_CASES[k]
     for name, (variant, args, want, words, verify) in CASES.items():
         board = os.path.join(work, f"{name}.kicad_pcb")
         if name == "rejected_onto_input_refused":
@@ -355,6 +389,13 @@ if __name__ == "__main__":
                 new = [x for x in src.find_all("segment") if x.find("net").arg(1) == net and abs(x.nums("width")[0] - float(mm)) < 1e-6]
                 if not new:
                     results[name] = f"no {net} track at {mm} mm in the result"
+            if results[name] == "ok" and name == "staged_width":
+                # every N track is at 0.3 mm, the inner ones included (review 27, 6: one 0.3 mm stub was enough)
+                sys.path.insert(0, os.path.join(here, "..", "lib"))
+                import kisexp
+                segs = [(x.find("layer").arg(1), x.nums("width")[0]) for x in kisexp.parse(open(out).read()).find_all("segment") if x.find("net").arg(1) == "N"]
+                if not any(l.startswith("In") for l, _ in segs) or any(abs(w - 0.3) > 1e-6 for _, w in segs):
+                    results[name] = f"every N track, with one on an inner layer, must be 0.3 mm wide: {segs}"
             if results[name] == "ok" and name == "staged_second_stage":
                 # review 21, 11: the staged report is both stages', and the runs off the first layer are in the data
                 st = d["data"]

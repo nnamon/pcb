@@ -2,6 +2,20 @@
 
 The minor version is the milestone (see "Milestones" in `DESIGN.md`): 0.4.0 is M4. A patch is a fix within a milestone. Review reports are in `docs/reviews/`.
 
+## 0.11.0 (15 Nov 2026)
+
+What 0.10.0 listed as not done. A new MINOR: a board that passed can fail on `quality` (`decap-loop`, now the worst supply pin's) or `silk-owner` (designators are placed by their real width), and `pcb place` refuses a pad in a cut-out, so a project moves its `[project] pcb` pin to `"0.11"` and runs `pcb check` again. `DESIGN.md`, "The body, the worst pin and the silkscreen".
+
+- **`[[edge]] from = "body"`** (new key) measures from the face of the part's courtyard and pads nearest the edge, so a connector flush with the edge is 0 mm from it. Without the key the distance is from the footprint's origin, as before.
+- **`decap-loop`** is measured for each of an IC's supply pins on a net and reports the worst; the finding names the pin. A pin that is on the rail but is no supply pin (an enable, a strap) is not measured. It took the nearest pin of all, so an IC with one capacitor beside one of several supply pins passed. On the paddle-keyer fixture the RP2040's loops read 23.9 mm and 38.9 mm where they read under 11.5 mm. The item is unchanged, so waivers still match.
+- **`silk-owner`** takes a designator's width from KiCad's stroke font, letter by letter, and the offset of a top- or bottom-justified one from its height and stroke. Its middle is within 0.05 mm of pcbnew's text box at eleven settings of height, width and stroke from 0.6 to 2 mm; with the old width the same bench gives 0.45 mm at 1 mm text.
+- **`pcb place --suggest`** keeps a part's pads off the designators and silkscreen drawings in place, and its own silkscreen off the pads in place. Where that would move it over 3 mm farther from its connections it gives the nearer place and marks it (`over_silk`, new in `data.suggested`; warning `over-silk`). `pcb place` rejects a marked entry until the designator is moved. On the paddle-keyer fixture, whose designators are hidden, the 31 suggested parts add no silkscreen item; 0.10.0 added two. With every designator shown at 1 mm, 17 of 31 are marked and the other 14 place with none added.
+- **`pcb place`** refuses a part with a pad in a cut-out of the outline (`off-board`).
+- **Courtyards:** a footprint's courtyard box is right for a circle and for a rectangle at any turn; it was two corners of a rectangle and one point of a circle (review 27, 4). `[[edge]] from = "body"`, `--suggest` and `pcb place`'s plated-pad check use it.
+- **Tests:** `tests/cases/v011_cases.py` (new step): `[[edge]]` from the body, the loop of an IC with two supply pins, a four-layer board in the copper graph, suggestions and silkscreen, a cut-out drawn before the outline, and `pcb symbol` on a real part of two units (NE5532DR). `route_cases.py` gains a staged run with `--width`, `plane-open`, and a kept track cut by stage 2 against `--max-cross-mm`. `ROUTE_ONLY=name,name` runs chosen route cases alone. The stand-in java takes a session per stage.
+
+Not done: `pcb symbol` pins stay `passive`. `from = "body"` takes the body as a box and judges a part whose origin is in a notch or window as outside. `--suggest` weighs connection, room and silkscreen only, and bold designators are not allowed for. Review: `docs/reviews/27_0.11.0.md`.
+
 ## 0.10.0 (15 Nov 2026)
 
 JLCPCB's symbols for KiCad, substitutes for a part short on stock, suggested placements, and the findings reviews 21, 24 and 25 left open. A new MINOR: a board that passed can fail on `drc` (copper near an unplated hole), `edge` (an outline that isn't closed), `via-in-pad`, `silk-owner` or `circuit`, so a project moves its `[project] pcb` pin to `"0.10"` and runs `pcb check` again. `DESIGN.md`, "Symbols, substitutes, place suggestions and the open findings".

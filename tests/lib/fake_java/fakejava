@@ -1,11 +1,16 @@
 #!/usr/bin/env python3
 """Stands in for java: writes the session named by $FAKE_DIR/<tag>.ses, where tag is the -do file's stem
-(route_region or route_open). $FAKE_DIR/<tag>.fail makes it exit 1 with no session; <tag>.sleep sleeps."""
+(route_region or route_open). $FAKE_DIR/<tag>.fail makes it exit 1 with no session; <tag>.sleep sleeps. In a
+--staged run each stage has its own work folder, and $FAKE_DIR/<folder>_<tag>.ses (stage2_route_region.ses) is taken
+before <tag>.ses, so the two stages can be given different sessions."""
 import os, sys, time, shutil
 a = sys.argv
 ses = a[a.index("-do") + 1]
 tag = os.path.splitext(os.path.basename(ses))[0]
 d = os.environ["FAKE_DIR"]
+staged = os.path.basename(os.path.dirname(os.path.abspath(ses))) + "_" + tag
+if os.path.exists(os.path.join(d, staged + ".ses")):
+    tag = staged
 open(os.path.join(d, "calls.log"), "a").write(" ".join(a[1:]) + "\n")
 if os.path.exists(os.path.join(d, tag + ".fail")):
     print("ERROR fake failure"); sys.exit(1)

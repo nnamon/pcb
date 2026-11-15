@@ -224,17 +224,90 @@ pub fn open_outline_end(outline: &[crate::board::Segment]) -> Option<(f64, f64)>
     ends.iter().enumerate().find(|(i, e)| !ends.iter().enumerate().any(|(k, o)| k != *i && (e.0 - o.0).hypot(e.1 - o.1) <= 0.01 + 1e-9)).map(|(_, e)| *e)
 }
 
+/// Each letter's advance in KiCad's stroke font, in 21sts of the text's width setting, for ASCII 0x20 to 0x7E.
+/// Measured on KiCad 10.0.8 with pcbnew: the width of "AxxA" less the width of "AxA", for each x.
+const ADVANCE_21: [u8; 95] = [
+    16, 10, 16, 21, 20, 24, 26, 10, 14, 14, 16, 26, 10, 26, 10, 22, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 10, 10, 26, 26, 26, 18, 27, 18, 21, 21, 21, 19, 18, 21, 22, 10, 16, 21, 17, 24, 22, 22, 21, 22, 21, 20, 16, 22, 18, 24, 20, 18, 20, 14, 14, 14, 12, 16, 8, 19, 19, 18,
+    19, 18, 12, 19, 19, 10, 10, 17, 11, 28, 19, 19, 19, 19, 13, 17, 12, 19, 16, 22, 17, 16, 17, 14, 20, 14, 15,
+];
+
+/// mm wide pcbnew's box of a text in KiCad's stroke font is: each letter's advance, plus three strokes less a fifth
+/// of the width setting (review 27, 5, over 47 designators at 8 settings; a stroke over 0.225 of the width or a
+/// width under the height gave a box up to 0.15 mm narrower than this). A letter outside ASCII counts one width
+/// setting. Before 0.11.0 every letter counted one, which put the middle of a left- or right-justified designator
+/// 0.24 mm off at 1 mm text and more above it (review 26).
+pub fn text_width(text: &str, size_w: f64, thickness: f64) -> f64 {
+    let letters = text.chars().map(|c| if (' '..='~').contains(&c) { ADVANCE_21[c as usize - 0x20] as f64 } else { 21.0 }).sum::<f64>() / 21.0 * size_w;
+    letters.max(letters + 3.0 * thickness - 0.2 * size_w)
+}
+
+/// A footprint's visible reference text on the silkscreen, as its file holds it.
+pub struct RefText {
+    /// The anchor about the footprint's origin, in the footprint's own frame.
+    pub offset: (f64, f64),
+    /// The text's angle as the file has it: the footprint's turn is in it.
+    pub angle: f64,
+    pub width: f64,
+    pub height: f64,
+    pub thickness: f64,
+    pub justify: Vec<String>,
+    pub upright: bool,
+    pub back: bool,
+}
+
+impl RefText {
+    /// The visible silkscreen reference of a footprint node; None when it is hidden or on another layer.
+    pub fn of(node: &sexpr::Node) -> Option<RefText> {
+        let pr = node.find_all("property").find(|q| q.arg(1) == Some("Reference"))?;
+        let layer = pr.find("layer").and_then(|l| l.arg(1)).unwrap_or("");
+        let hidden = pr.find("hide").is_some_and(|h| h.arg(1) != Some("no")) || pr.find("effects").is_some_and(|e| e.find("hide").is_some_and(|h| h.arg(1) != Some("no")));
+        if hidden || !(layer.ends_with(".SilkS") || layer.ends_with(".Silkscreen")) {
+            return None;
+        }
+        let at = pr.find("at");
+        let num = |k: usize| at.and_then(|a| a.arg(k)).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0);
+        let font = pr.find("effects").and_then(|e| e.find("font"));
+        let size = |k: usize| font.and_then(|f| f.find("size")).and_then(|z| z.arg(k)).and_then(|v| v.parse::<f64>().ok()).unwrap_or(1.0);
+        let thickness = font.and_then(|f| f.find("thickness")).and_then(|z| z.arg(1)).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0);
+        Some(RefText {
+            offset: (num(1), num(2)),
+            angle: num(3),
+            width: text_width(pr.arg(2).unwrap_or(""), size(2), thickness),
+            height: size(1),
+            thickness,
+            justify: pr.find("effects").and_then(|e| e.find("justify")).map(|j| j.args().iter().map(|x| x.to_string()).collect()).unwrap_or_default(),
+            upright: pr.find("unlocked").is_none_or(|u| u.arg(1) == Some("no")),
+            back: layer.starts_with('B'),
+        })
+    }
+
+    /// The text's middle and points over its ink, for the footprint at (`x`, `y`) turned `rot`, its text turned
+    /// `extra` degrees more than the file says (0 for the footprint as it is).
+    pub fn points(&self, x: f64, y: f64, rot: f64, extra: f64) -> ((f64, f64), Vec<(f64, f64)>) {
+        let (dx, dy) = crate::board::rotate(self.offset.0, self.offset.1, rot);
+        let just: Vec<&str> = self.justify.iter().map(String::as_str).collect();
+        text_points((x + dx, y + dy), self.angle + extra, self.width, self.height, self.thickness, &just, self.upright)
+    }
+}
+
+/// How far a top- or bottom-justified text's middle is from its anchor: this much of its height plus this many
+/// strokes (review 27, 5: 0.622 of the height held only for a stroke of 0.15 of it).
+const VERT_H: f64 = 0.442;
+const VERT_T: f64 = 1.2;
+
 /// Points over a KiCad text's ink, at most 0.1 mm apart along it and across 0.8 of its height, and the text's
 /// middle: `at` its anchor, `angle` as the file has it, `width` and `height` in mm, `justify` the words of its
 /// `(justify …)`, `upright` false when the text has "keep upright" off (`(unlocked yes)` in the file). KiCad draws
 /// an upright text with its angle brought into -90 to 90 degrees, and one with keep upright off at its own angle.
 /// A left- or right-justified text runs from its anchor, a mirrored one the other way; a top-justified text hangs
-/// below its anchor and a bottom-justified one stands on it, the middle 0.622 of the height away. Measured on
-/// KiCad 10.0.8 against pcbnew's text box: 392 designators over both sides, footprints at 0, 30, 90 and 200
-/// degrees, text at 0, 45, 90, 180, 200 and 270, every justification, keep upright on and off, 0.6 mm text
-/// (`tests/bench/text_middle.py`); the middle is within 0.26 mm, and further off for text over 1 mm, whose width
-/// is taken as one letter width per letter (review 24, 11: vertical justification was 0.61 mm off and a text with keep upright off 4.08 mm).
-fn text_points(at: (f64, f64), angle: f64, width: f64, height: f64, justify: &[&str], upright: bool) -> ((f64, f64), Vec<(f64, f64)>) {
+/// below its anchor and a bottom-justified one stands on it, the middle `VERT_H` of the height and `VERT_T`
+/// strokes away (a `thickness` of 0 counts as 0.15 of the height). Measured on KiCad 10.0.8 against pcbnew's text
+/// box: 392 designators over both sides, footprints at 0, 30, 90 and 200 degrees, text at 0, 45, 90, 180, 200 and
+/// 270, every justification, keep upright on and off, at each of eleven settings of height (0.6 to 2 mm), width
+/// (the height, half and twice it) and stroke (0.1 to 0.25 of the height) (`tests/bench/text_middle.py`); the
+/// middle is within 0.05 mm of pcbnew's at every one (review 24, 11: vertical justification was 0.61 mm off and a
+/// text with keep upright off 4.08 mm).
+fn text_points(at: (f64, f64), angle: f64, width: f64, height: f64, thickness: f64, justify: &[&str], upright: bool) -> ((f64, f64), Vec<(f64, f64)>) {
     let mut a = angle.rem_euclid(360.0);
     if upright {
         a = angle.rem_euclid(180.0);
@@ -244,7 +317,9 @@ fn text_points(at: (f64, f64), angle: f64, width: f64, height: f64, justify: &[&
     }
     let (ux, uy) = (a.to_radians().cos(), -a.to_radians().sin());
     let side = if justify.contains(&"left") { 1.0 } else if justify.contains(&"right") { -1.0 } else { 0.0 } * if justify.contains(&"mirror") { -1.0 } else { 1.0 };
-    let vert = if justify.contains(&"top") { 1.0 } else if justify.contains(&"bottom") { -1.0 } else { 0.0 } * 0.622 * height;
+    // 0.442 of the height and 1.2 strokes: 0.622 of the height at KiCad's usual stroke of 0.15 of it
+    let stroke = if thickness > 0.0 { thickness } else { 0.15 * height };
+    let vert = if justify.contains(&"top") { 1.0 } else if justify.contains(&"bottom") { -1.0 } else { 0.0 } * (VERT_H * height + VERT_T * stroke);
     // (-uy, ux) is the text's own downward direction on the board
     let mid = (at.0 + side * ux * width / 2.0 - vert * uy, at.1 + side * uy * width / 2.0 + vert * ux);
     // 0.1 mm apart, so no pad JLCPCB makes falls between two points (review 24, 12: a 0.3 x 0.25 mm pad did
@@ -425,7 +500,8 @@ pub fn run_with(l: &Loaded, work: &Path, fab_read_back: bool) -> Result<Report> 
         if let Some(max) = p.quality.as_ref().and_then(|q| q.max_decap_loop_mm) {
             for lp in crate::copper::decap_loops(&b, &crate::circuit::decoupling_pairs(&nl)) {
                 if lp.mm > max + 1e-6 {
-                    add("quality", format!("decap-loop {} {}", lp.ic, lp.net), 1, format!("{}'s nearest decoupling capacitor on {} is {}, a loop of {} mm of copper from its supply pin through the capacitor and back to its ground pin (limit {max} mm); move the capacitor to the pin, or give its ground pad a via beside it", lp.ic, lp.net, lp.cap, lp.mm));
+                    let of = if lp.on_net > 1 { format!("{} pin {}'s", lp.ic, lp.pin) } else { format!("{}'s", lp.ic) };
+                    add("quality", format!("decap-loop {} {}", lp.ic, lp.net), 1, format!("{of} nearest decoupling capacitor on {} is {}, a loop of {} mm of copper from the supply pin through the capacitor and back to its ground pin (limit {max} mm); move the capacitor to the pin, or give its ground pad a via beside it", lp.net, lp.cap, lp.mm));
                 }
             }
         }
@@ -640,10 +716,25 @@ pub fn run_with(l: &Loaded, work: &Path, fab_read_back: bool) -> Result<Report> 
             };
             // to the outline itself, towards the named side (review 21, 4: the bounding box was wrong on an L-shaped
             // or notched board)
+            // from the body: how far the courtyard and pads reach from the origin towards the edge, and away from it.
+            // Along the line through the origin, so a body wider than a notch is still measured at its middle
+            let body = g.from.as_deref() == Some("body");
+            let (reach, back) = match (body, crate::place::extent(fp)) {
+                (true, Some(e)) => match g.side.as_str() {
+                    "top" => (fp.y - e.1, e.3 - fp.y),
+                    "bottom" => (e.3 - fp.y, fp.y - e.1),
+                    "left" => (fp.x - e.0, e.2 - fp.x),
+                    _ => (e.2 - fp.x, fp.x - e.0),
+                },
+                _ => (0.0, 0.0),
+            };
+            let what = if body { format!("{r}'s body") } else { r.clone() };
             match edge_ahead(&b.outline, &g.side, fp.x, fp.y) {
+                // a body that overhangs the edge with its origin past it is at the edge while part of it is on the board
+                Err(Some(beyond)) if body && back > beyond + 1e-6 => {}
                 Err(Some(beyond)) => add("edge", r.clone(), 1, format!("{r} is {beyond:.2} mm outside the {} edge ({})", g.side, g.why)),
                 Err(None) => add("edge", r.clone(), 1, format!("{r} is outside the board's outline ({})", g.why)),
-                Ok(d) if d > g.max_mm + 1e-6 => add("edge", r.clone(), 1, format!("{r} is {d:.2} mm from the {} edge, over {} mm ({})", g.side, sexpr::fmt_num(g.max_mm), g.why)),
+                Ok(d) if (d - reach).max(0.0) > g.max_mm + 1e-6 => add("edge", r.clone(), 1, format!("{what} is {:.2} mm from the {} edge, over {} mm ({})", (d - reach).max(0.0), g.side, sexpr::fmt_num(g.max_mm), g.why)),
                 Ok(_) => {}
             }
             if let Some(web) = g.min_web_mm {
@@ -667,20 +758,9 @@ pub fn run_with(l: &Loaded, work: &Path, fab_read_back: bool) -> Result<Report> 
         let mut refs: Vec<(usize, (f64, f64), Vec<(f64, f64)>, bool)> = vec![];
         for (i, fp) in b.footprints.iter().enumerate() {
             let node = sexpr::parse(&b.src[fp.span.0..fp.span.1])?;
-            let Some(pr) = node.find_all("property").find(|q| q.arg(1) == Some("Reference")) else { continue };
-            let layer = pr.find("layer").and_then(|l| l.arg(1)).unwrap_or("");
-            let hidden = pr.find("hide").is_some_and(|h| h.arg(1) != Some("no")) || pr.find("effects").is_some_and(|e| e.find("hide").is_some_and(|h| h.arg(1) != Some("no")));
-            if hidden || !(layer.ends_with(".SilkS") || layer.ends_with(".Silkscreen")) {
-                continue;
-            }
-            let at = pr.find("at");
-            let num = |k: usize| at.and_then(|a| a.arg(k)).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0);
-            let (dx, dy) = crate::board::rotate(num(1), num(2), fp.rot);
-            let font = pr.find("effects").and_then(|e| e.find("font"));
-            let size = |k: usize| font.and_then(|f| f.find("size")).and_then(|z| z.arg(k)).and_then(|v| v.parse::<f64>().ok()).unwrap_or(1.0);
-            let just: Vec<&str> = pr.find("effects").and_then(|e| e.find("justify")).map(|j| j.args()).unwrap_or_default();
-            let (mid, pts) = text_points((fp.x + dx, fp.y + dy), num(3), pr.arg(2).unwrap_or("").chars().count() as f64 * size(2), size(1), &just, pr.find("unlocked").is_none_or(|u| u.arg(1) == Some("no")));
-            refs.push((i, mid, pts, layer.starts_with('B')));
+            let Some(rt) = RefText::of(&node) else { continue };
+            let (mid, pts) = rt.points(fp.x, fp.y, fp.rot, 0.0);
+            refs.push((i, mid, pts, rt.back));
         }
         let gap = |fp: &crate::board::Footprint, x: f64, y: f64| fp.pads.iter().map(|q| pad_gap(q, (x, y))).fold(f64::MAX, f64::min);
         for (i, (x, y), pts, back) in refs {
@@ -902,7 +982,7 @@ mod tests {
         // figures from pcbnew 10.0.8: "SW103", 1 mm, left-justified at 0 degrees, its box centre 2.6 mm right of
         // the anchor; at 90 degrees above it; mirrored (on the back) the other way; 200 degrees is drawn at 20
         let mid = |angle: f64, j: &[&str]| {
-            let m = text_points((0.0, 0.0), angle, 5.2, 1.0, j, true).0;
+            let m = text_points((0.0, 0.0), angle, 5.2, 1.0, 0.15, j, true).0;
             ((m.0 * 100.0).round() / 100.0 + 0.0, (m.1 * 100.0).round() / 100.0 + 0.0)
         };
         assert_eq!(mid(0.0, &[]), (0.0, 0.0));
@@ -914,9 +994,23 @@ mod tests {
         assert_eq!(mid(200.0, &["left"]), (2.44, -0.89));
         assert_eq!(mid(290.0, &["right"]), (-0.89, -2.44));
         // the points span the ink, 5.2 mm long and 0.8 mm across, 0.1 mm apart
-        let p = text_points((0.0, 0.0), 0.0, 5.2, 1.0, &[], true).1;
+        let p = text_points((0.0, 0.0), 0.0, 5.2, 1.0, 0.15, &[], true).1;
         let span = |f: fn(&(f64, f64)) -> f64| (p.iter().map(f).fold(f64::MAX, f64::min), p.iter().map(f).fold(f64::MIN, f64::max));
         assert_eq!((span(|q| q.0), span(|q| q.1), p.len()), ((-2.6, 2.6), (-0.4, 0.4), 53 * 9));
+    }
+
+    #[test]
+    fn text_width_is_the_letters_advances() {
+        // pcbnew 10.0.8's text boxes at 1 mm with a 0.15 mm stroke: U101 4.155, R1 2.202, I 0.726, W 1.393
+        for (s, want) in [("U101", 4.155), ("R1", 2.202), ("I", 0.726), ("W", 1.393)] {
+            assert!((text_width(s, 1.0, 0.15) - want).abs() < 2e-3, "{s}: {}", text_width(s, 1.0, 0.15));
+        }
+        // 2 mm with a 0.3 mm stroke: C12 6.310; 1.5 mm wide with a 0.15 mm stroke: U101 6.007
+        assert!((text_width("C12", 2.0, 0.3) - 6.310).abs() < 2e-3);
+        assert!((text_width("U101", 1.5, 0.15) - 6.007).abs() < 2e-3);
+        // with no stroke given it is the letters alone, and a letter outside ASCII counts one width
+        assert!((text_width("R1", 2.0, 0.0) - 2.0 * 41.0 / 21.0).abs() < 1e-9);
+        assert!((text_width("Ω", 1.5, 0.0) - 1.5).abs() < 1e-9);
     }
 
     #[test]
@@ -950,13 +1044,13 @@ mod tests {
             // kept upright, 180 degrees draws as 0
             ((31.5, 49.3), 180.0, &["top"][..], true, (31.5, 49.673)),
         ] {
-            let m = text_points(at, angle, 1.8, 0.6, j, upright).0;
+            let m = text_points(at, angle, 1.8, 0.6, 0.09, j, upright).0;
             assert!((m.0 - want.0).abs() < 0.01 && (m.1 - want.1).abs() < 0.01, "{at:?} {angle} {j:?} {upright}: {m:?}, pcbnew {want:?}");
         }
         // a left-justified text not kept upright at 180 degrees runs to the left of its anchor
-        let m = text_points((0.0, 0.0), 180.0, 4.0, 1.0, &["left"], false).0;
+        let m = text_points((0.0, 0.0), 180.0, 4.0, 1.0, 0.15, &["left"], false).0;
         assert!((m.0 + 2.0).abs() < 1e-9 && m.1.abs() < 1e-9, "{m:?}");
-        let m = text_points((0.0, 0.0), 180.0, 4.0, 1.0, &["left"], true).0;
+        let m = text_points((0.0, 0.0), 180.0, 4.0, 1.0, 0.15, &["left"], true).0;
         assert!((m.0 - 2.0).abs() < 1e-9, "{m:?}");
     }
 

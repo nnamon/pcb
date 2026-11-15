@@ -15,8 +15,9 @@
 //!
 //! `--suggest` writes nothing to the board. For each part with no `[[place]]` it prints an entry: a part inside the
 //! outline where it is now, a part beside the board (as `pcb sync` adds it) at the free spot that makes its
-//! connections to the parts already placed shortest. It is a place to start from, found with no knowledge of what
-//! the part does: ground and poured nets are not followed, heat, noise and reach are not weighed.
+//! connections to the parts already placed shortest, with its pads clear of the designators and silkscreen drawings
+//! there and its own designator and drawing clear of the pads there. It is a place to start from, found with no knowledge of what the part does:
+//! ground and poured nets are not followed, heat, noise and reach are not weighed.
 //!
 //! Tracks that end on a moved part's pads are removed with every track and via that hangs from them alone, and
 //! listed. The board is written through the gate: DRC before and after, with the owner's `[[drc_allow]]`, and the
@@ -67,6 +68,9 @@ pub struct Suggested {
     pub side: String,
     /// "where it is" for a part already on the board, or the pads it was put near.
     pub basis: String,
+    /// True when no place near its pads kept its pads clear of the silkscreen there and its own silkscreen clear of
+    /// the pads there: `pcb check` will report silkscreen over copper until a designator is moved.
+    pub over_silk: bool,
 }
 
 /// A pad's copper outline as a rectangle in its own frame, primitives included.
@@ -112,7 +116,8 @@ fn point_in_poly(p: (f64, f64), poly: &[(f64, f64)]) -> bool {
 }
 
 /// Every loop of the outline as a ring of points, from Edge.Cuts segments joined end to end: the board's edge
-/// first (the loop of the largest area), then its cut-outs.
+/// first (the loop of the largest area), then its cut-outs. A cut-out drawn first in the file was once taken for
+/// the board (review 26, 11).
 fn outline_rings(b: &Board) -> Vec<Vec<(f64, f64)>> {
     let mut segs: Vec<((f64, f64), (f64, f64))> = b.outline.iter().map(|s| ((s.x0, s.y0), (s.x1, s.y1))).collect();
     let close = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).abs() < 1e-2 && (a.1 - b.1).abs() < 1e-2;
@@ -131,12 +136,6 @@ fn outline_rings(b: &Board) -> Vec<Vec<(f64, f64)>> {
     let area = |r: &Vec<(f64, f64)>| (0..r.len()).map(|i| { let (a, c) = (r[i], r[(i + 1) % r.len()]); a.0 * c.1 - c.0 * a.1 }).sum::<f64>().abs() / 2.0;
     rings.sort_by(|a, c| area(c).total_cmp(&area(a)));
     rings
-}
-
-/// The board's edge as one ring: the outline's largest loop. A cut-out drawn first in the file was taken for the
-/// board (review 26, 11).
-fn outline_ring(b: &Board) -> Vec<(f64, f64)> {
-    outline_rings(b).into_iter().next().unwrap_or_default()
 }
 
 /// Parts not where `[[place]]` puts them, for `pcb check` (review 17, 41).
@@ -235,13 +234,17 @@ pub fn run(l: &Loaded, only: &[String], work: &Path, out_path: &str) -> Result<R
             *f = one.footprints[0].clone();
         }
     }
-    let ring = outline_ring(&b);
+    let rings = outline_rings(&b);
+    let ring = rings.first().cloned().unwrap_or_default();
     let mut bad = vec![];
     for f in after.iter().filter(|f| moved.contains_key(&f.reference)) {
         if ring.len() >= 3 {
             for q in f.pads.iter().filter(|q| q.layers.iter().any(|l| l.ends_with(".Cu"))) {
                 if !point_in_poly((q.x, q.y), &ring) {
                     bad.push(format!("off-board: {}.{} at ({:.3}, {:.3}) is outside the outline", f.reference, q.number, q.x, q.y));
+                } else if rings[1..].iter().any(|h| h.len() >= 3 && point_in_poly((q.x, q.y), h)) {
+                    // a cut-out is not board (0.11.0: a pad in a slot or window was taken as placed)
+                    bad.push(format!("off-board: {}.{} at ({:.3}, {:.3}) is in a cut-out of the outline", f.reference, q.number, q.x, q.y));
                 }
             }
         }
@@ -400,7 +403,7 @@ fn seg_in_rect(s: &crate::board::Segment, r: (f64, f64, f64, f64)) -> bool {
 }
 
 /// A footprint's extent on the board: its courtyard, or its pads when it has none.
-fn extent(f: &crate::board::Footprint) -> Option<(f64, f64, f64, f64)> {
+pub fn extent(f: &crate::board::Footprint) -> Option<(f64, f64, f64, f64)> {
     let mut b = f.courtyard;
     for (x, y) in f.pads.iter().flat_map(pad_corners) {
         b = Some(match b {
@@ -409,6 +412,68 @@ fn extent(f: &crate::board::Footprint) -> Option<(f64, f64, f64, f64)> {
         });
     }
     b
+}
+
+/// Points along the arc from `a` through `m` to `c`, eight pieces; the three points when they lie on a line.
+fn arc_points(a: (f64, f64), m: (f64, f64), c: (f64, f64)) -> Vec<(f64, f64)> {
+    let d = 2.0 * (a.0 * (m.1 - c.1) + m.0 * (c.1 - a.1) + c.0 * (a.1 - m.1));
+    if d.abs() < 1e-9 {
+        return vec![a, m, c];
+    }
+    let sq = |p: (f64, f64)| p.0 * p.0 + p.1 * p.1;
+    let o = ((sq(a) * (m.1 - c.1) + sq(m) * (c.1 - a.1) + sq(c) * (a.1 - m.1)) / d, (sq(a) * (c.0 - m.0) + sq(m) * (a.0 - c.0) + sq(c) * (m.0 - a.0)) / d);
+    let r = (a.0 - o.0).hypot(a.1 - o.1);
+    let ang = |p: (f64, f64)| (p.1 - o.1).atan2(p.0 - o.0);
+    let tau = std::f64::consts::TAU;
+    // the sweep from a to c that passes m
+    let (to_m, mut sweep) = ((ang(m) - ang(a)).rem_euclid(tau), (ang(c) - ang(a)).rem_euclid(tau));
+    if to_m > sweep {
+        sweep -= tau;
+    }
+    (0..=8).map(|k| { let t = ang(a) + sweep * k as f64 / 8.0; (o.0 + r * t.cos(), o.1 + r * t.sin()) }).collect()
+}
+
+/// A footprint's silkscreen drawing as line pieces in its own frame, each with half its stroke and whether it is
+/// on the back: lines, rectangles and polygons as drawn, an arc in eight pieces, a circle by the square about it.
+fn silk_lines(node: &sexpr::Node) -> Vec<((f64, f64), (f64, f64), f64, bool)> {
+    let mut out = vec![];
+    for g in node.items() {
+        let layer = g.find("layer").and_then(|l| l.arg(1)).unwrap_or("");
+        if !(layer.ends_with(".SilkS") || layer.ends_with(".Silkscreen")) {
+            continue;
+        }
+        let back = layer.starts_with('B');
+        let half = g.find("stroke").and_then(|s| s.find("width")).and_then(|w| w.num(1)).unwrap_or(0.12) / 2.0;
+        let pt = |k: &str| g.find(k).and_then(|a| Some((a.num(1)?, a.num(2)?)));
+        let mut ring = |pts: &[(f64, f64)], closed: bool| {
+            for w in pts.windows(2) {
+                out.push((w[0], w[1], half, back));
+            }
+            if closed && pts.len() > 2 {
+                out.push((pts[pts.len() - 1], pts[0], half, back));
+            }
+        };
+        match (g.head(), pt("start"), pt("end")) {
+            (Some("fp_line"), Some(a), Some(c)) => ring(&[a, c], false),
+            (Some("fp_rect"), Some(a), Some(c)) => ring(&[a, (c.0, a.1), c, (a.0, c.1)], true),
+            (Some("fp_arc"), Some(a), Some(c)) => match pt("mid") {
+                Some(m) => ring(&arc_points(a, m, c), false),
+                None => ring(&[a, c], false),
+            },
+            (Some("fp_circle"), _, Some(e)) => {
+                if let Some(c) = pt("center") {
+                    let r = (e.0 - c.0).hypot(e.1 - c.1);
+                    ring(&[(c.0 - r, c.1 - r), (c.0 + r, c.1 - r), (c.0 + r, c.1 + r), (c.0 - r, c.1 + r)], true);
+                }
+            }
+            (Some("fp_poly"), _, _) => {
+                let pts: Vec<(f64, f64)> = g.find("pts").map(|p| p.find_all("xy").filter_map(|q| Some((q.num(1)?, q.num(2)?))).collect()).unwrap_or_default();
+                ring(&pts, true);
+            }
+            _ => {}
+        }
+    }
+    out
 }
 
 /// Nets a placement does not follow: ground by name, and any net with a zone, which reaches everywhere.
@@ -424,6 +489,10 @@ pub fn suggest(l: &Loaded, only: &[String]) -> Result<Report> {
     const REACH: f64 = 20.0;
     /// From a part's extent to the board's edge: over JLCPCB's 0.3 mm copper-to-edge with room for the courtyard.
     const EDGE: f64 = 0.5;
+    /// Between a pad and a designator's ink.
+    const SILK: f64 = 0.15;
+    /// A place clear of silkscreen is taken while its pads are no more than this, in total, farther from theirs.
+    const SILK_WORTH: f64 = 3.0;
     let p = &l.project;
     let problems = crate::project::check(p);
     if !problems.is_empty() {
@@ -460,6 +529,18 @@ pub fn suggest(l: &Loaded, only: &[String]) -> Result<Report> {
     let mut plated: Vec<(f64, f64, f64, f64)> = vec![];
     // placed pads by net: (x, y, "REF.PAD", claimed by an earlier suggestion)
     let mut by_net: BTreeMap<String, Vec<(f64, f64, String, bool)>> = BTreeMap::new();
+    // designators in place, as (box, bottom side), the lines of silkscreen drawings in place, and copper pads in
+    // place, as (box, on the top, on the bottom)
+    let mut silk: Vec<((f64, f64, f64, f64), bool)> = vec![];
+    let mut drawn: Vec<(crate::board::Segment, f64, bool)> = vec![];
+    let mut coppers: Vec<((f64, f64, f64, f64), bool, bool)> = vec![];
+    let bounds = |pts: &[(f64, f64)]| pts.iter().fold((f64::MAX, f64::MAX, f64::MIN, f64::MIN), |a, q| (a.0.min(q.0), a.1.min(q.1), a.2.max(q.0), a.3.max(q.1)));
+    // a designator's box: the points of `silk-owner` span 0.8 of the text's height, and KiCad's letters reach 0.67
+    // of it above the middle and 0.63 below (review 27, 1: pads 0.15 mm from the shorter box lay on the letters)
+    let text_box = |rt: &crate::check::RefText, x: f64, y: f64, rot: f64, extra: f64| {
+        let (r, g) = (bounds(&rt.points(x, y, rot, extra).1), 0.3 * rt.height);
+        (r.0 - g, r.1 - g, r.2 + g, r.3 + g)
+    };
     let pad_box = |q: &Pad| {
         let (xs, ys): (Vec<f64>, Vec<f64>) = pad_corners(q).into_iter().unzip();
         (xs.iter().cloned().fold(f64::MAX, f64::min), ys.iter().cloned().fold(f64::MAX, f64::min), xs.iter().cloned().fold(f64::MIN, f64::max), ys.iter().cloned().fold(f64::MIN, f64::max))
@@ -468,7 +549,18 @@ pub fn suggest(l: &Loaded, only: &[String]) -> Result<Report> {
         if let Some(e) = extent(f) {
             taken.push((f.reference.clone(), e, f.layer == "B.Cu"));
         }
+        let node = sexpr::parse(&b.src[f.span.0..f.span.1])?;
+        if let Some(rt) = crate::check::RefText::of(&node) {
+            silk.push((text_box(&rt, f.x, f.y, f.rot, 0.0), rt.back));
+        }
+        for (a, c, half, back) in silk_lines(&node) {
+            let ((ax, ay), (bx, by)) = (rotate(a.0, a.1, f.rot), rotate(c.0, c.1, f.rot));
+            drawn.push((crate::board::Segment { x0: f.x + ax, y0: f.y + ay, x1: f.x + bx, y1: f.y + by }, half, back));
+        }
         for q in &f.pads {
+            if q.layers.iter().any(|x| x.ends_with(".Cu")) {
+                coppers.push((pad_box(q), on_layer(q, "F.Cu"), on_layer(q, "B.Cu")));
+            }
             if q.kind == "thru_hole" || q.kind == "np_thru_hole" {
                 plated.push(pad_box(q));
             }
@@ -477,8 +569,8 @@ pub fn suggest(l: &Loaded, only: &[String]) -> Result<Report> {
             }
         }
         if wanted(f) {
-            let now = footprint::current(&sexpr::parse(&b.src[f.span.0..f.span.1])?);
-            rep.suggested.push(Suggested { reference: f.reference.clone(), at: [r3(now.x - cx), r3(cy - now.y)], rot_deg: now.phi, side: side_of(f).into(), basis: "where it is".into() });
+            let now = footprint::current(&node);
+            rep.suggested.push(Suggested { reference: f.reference.clone(), at: [r3(now.x - cx), r3(cy - now.y)], rot_deg: now.phi, side: side_of(f).into(), basis: "where it is".into(), over_silk: false });
         }
     }
     let keepouts: Vec<(f64, f64, f64, f64)> = p.keepout.iter().filter(|k| k.forbid.iter().any(|x| x == "footprint")).map(|k| {
@@ -492,6 +584,12 @@ pub fn suggest(l: &Loaded, only: &[String]) -> Result<Report> {
         /// (net, x, y) about the origin, the footprint at angle 0
         pads: Vec<(String, f64, f64)>,
         half: (f64, f64),
+        /// Each copper pad's corners about the origin, the footprint at angle 0, with the sides it is on.
+        coppers: Vec<([(f64, f64); 4], bool, bool)>,
+        /// Its designator, when it shows on the silkscreen.
+        text: Option<crate::check::RefText>,
+        /// Its silkscreen drawing, in its own frame.
+        lines: Vec<((f64, f64), (f64, f64), f64, bool)>,
         /// Tried once and found no room: tried again when the others are placed and it has more pads to go by.
         tried: bool,
     }
@@ -505,7 +603,14 @@ pub fn suggest(l: &Loaded, only: &[String]) -> Result<Report> {
             let (x, y) = rotate(q.x - f.x, q.y - f.y, -f.rot);
             (q.net.clone(), x, y)
         }).collect();
-        loose.push(Loose { f, pads, half, tried: false });
+        let coppers = f.pads.iter().filter(|q| q.layers.iter().any(|x| x.ends_with(".Cu"))).map(|q| {
+            let c = pad_corners(q);
+            let turn = |k: usize| rotate(c[k].0 - f.x, c[k].1 - f.y, -f.rot);
+            ([turn(0), turn(1), turn(2), turn(3)], on_layer(q, "F.Cu"), on_layer(q, "B.Cu"))
+        }).collect();
+        let node = sexpr::parse(&b.src[f.span.0..f.span.1])?;
+        let (text, lines) = (crate::check::RefText::of(&node), silk_lines(&node));
+        loose.push(Loose { f, pads, half, coppers, text, lines, tried: false });
     }
     loose.sort_by_key(|x| natural(&x.f.reference));
 
@@ -535,7 +640,34 @@ pub fn suggest(l: &Loaded, only: &[String]) -> Result<Report> {
         let start = (cx + ((centre.0 - cx) / STEP).round() * STEP, cy + ((centre.1 - cy) / STEP).round() * STEP);
         let turns: Vec<f64> = if bottom { vec![x.f.rot.rem_euclid(360.0)] } else { vec![0.0, 90.0, 180.0, 270.0] };
         let steps = (REACH / STEP) as i32;
+        // the part's copper pads and its designator at a place: boxes on the board
+        let copper_at = |at: (f64, f64), phi: f64| -> Vec<((f64, f64, f64, f64), bool, bool)> {
+            x.coppers.iter().map(|(c, top, bot)| (bounds(&c.map(|q| { let (dx, dy) = rotate(q.0, q.1, phi); (at.0 + dx, at.1 + dy) })), *top, *bot)).collect()
+        };
+        let text_at = |at: (f64, f64), phi: f64| x.text.as_ref().map(|rt| (text_box(rt, at.0, at.1, phi, phi - x.f.rot), rt.back));
+        let lines_at = |at: (f64, f64), phi: f64| -> Vec<(crate::board::Segment, f64, bool)> {
+            x.lines.iter().map(|(a, c, half, back)| {
+                let ((ax, ay), (bx, by)) = (rotate(a.0, a.1, phi), rotate(c.0, c.1, phi));
+                (crate::board::Segment { x0: at.0 + ax, y0: at.1 + ay, x1: at.0 + bx, y1: at.1 + by }, *half, *back)
+            }).collect()
+        };
+        // a pad's box grown by the clearance and half the line's stroke: the clearance is to the line's ink
+        let grow = |r: (f64, f64, f64, f64), half: f64| (r.0 - SILK - half, r.1 - SILK - half, r.2 + SILK + half, r.3 + SILK + half);
+        let on_board = |r: (f64, f64, f64, f64)| [(r.0, r.1), (r.2, r.1), (r.2, r.3), (r.0, r.3)].iter().all(|&c| point_in_poly(c, &ring) && !cutouts.iter().any(|h| h.len() >= 3 && point_in_poly(c, h)));
+        let silk_clear = |at: (f64, f64), phi: f64| {
+            // its pads off the designators and drawings in place
+            let pads_clear = copper_at(at, phi).iter().all(|(r, top, bot)| {
+                let on = |back: bool| if back { *bot } else { *top };
+                !silk.iter().any(|(s, back)| on(*back) && rects_touch(*s, *r, SILK)) && !drawn.iter().any(|(s, half, back)| on(*back) && seg_in_rect(s, grow(*r, *half)))
+            });
+            // its designator on the board, off the pads and designators in place; its drawing off the pads in place
+            let text_clear = text_at(at, phi).is_none_or(|(r, back)| on_board(r) && !coppers.iter().any(|(c, top, bot)| (if back { *bot } else { *top }) && rects_touch(*c, r, SILK)) && !silk.iter().any(|(s, b2)| *b2 == back && rects_touch(*s, r, 0.0)));
+            let lines_clear = lines_at(at, phi).iter().all(|(s, half, back)| !coppers.iter().any(|(c, top, bot)| (if *back { *bot } else { *top }) && seg_in_rect(s, grow(*c, *half))));
+            pads_clear && text_clear && lines_clear
+        };
+        // the best place clear of silkscreen, and the best of all
         let mut best: Option<(f64, (f64, f64), f64)> = None;
+        let mut best_any: Option<(f64, (f64, f64), f64)> = None;
         for ix in -steps..=steps {
             for iy in -steps..=steps {
                 let at = (start.0 + ix as f64 * STEP, start.1 + iy as f64 * STEP);
@@ -551,7 +683,8 @@ pub fn suggest(l: &Loaded, only: &[String]) -> Result<Report> {
                             cost += d;
                         }
                     }
-                    if best.as_ref().is_some_and(|c| c.0 <= cost) {
+                    let (beats, beats_any) = (best.as_ref().is_none_or(|c| cost < c.0), best_any.as_ref().is_none_or(|c| cost < c.0));
+                    if !beats && !beats_any {
                         continue;
                     }
                     let grown = (bx.0 - EDGE, bx.1 - EDGE, bx.2 + EDGE, bx.3 + EDGE);
@@ -562,13 +695,25 @@ pub fn suggest(l: &Loaded, only: &[String]) -> Result<Report> {
                         && !taken.iter().any(|t| t.2 == bottom && rects_touch(t.1, bx, GAP))
                         && !plated.iter().any(|t| rects_touch(*t, bx, GAP))
                         && !keepouts.iter().any(|k| rects_touch(*k, bx, 0.0));
-                    if fits {
+                    if !fits {
+                        continue;
+                    }
+                    if beats_any {
+                        best_any = Some((cost, at, phi));
+                    }
+                    if beats && silk_clear(at, phi) {
                         best = Some((cost, at, phi));
                     }
                 }
             }
         }
-        let Some((_, at, phi)) = best else {
+        // silkscreen can be moved and a part's connections cannot: a clear place much farther off loses
+        let over_silk = match (&best, &best_any) {
+            (Some(c), Some(a)) => c.0 > a.0 + SILK_WORTH,
+            (None, Some(_)) => true,
+            _ => false,
+        };
+        let Some((_, at, phi)) = (if over_silk { best_any } else { best }) else {
             if !x.tried {
                 x.tried = true;
                 loose.push(x);
@@ -577,8 +722,12 @@ pub fn suggest(l: &Loaded, only: &[String]) -> Result<Report> {
             rep.unsuggested.push(format!("{}: no free place within {REACH} mm of the pads it connects to", x.f.reference));
             continue;
         };
+        let (new_coppers, new_text, new_lines) = (copper_at(at, phi), text_at(at, phi), lines_at(at, phi));
         let (hx, hy) = if (phi / 90.0).round() as i32 % 2 == 0 { x.half } else { (x.half.1, x.half.0) };
         taken.push((x.f.reference.clone(), (at.0 - hx, at.1 - hy, at.0 + hx, at.1 + hy), bottom));
+        coppers.extend(new_coppers);
+        silk.extend(new_text);
+        drawn.extend(new_lines);
         // its pads are placed now; the pads it was put beside are spoken for
         let mut beside = vec![];
         let mut add = vec![];
@@ -608,7 +757,7 @@ pub fn suggest(l: &Loaded, only: &[String]) -> Result<Report> {
         for (net, q) in add {
             by_net.entry(net).or_default().push(q);
         }
-        rep.suggested.push(Suggested { reference: x.f.reference.clone(), at: [r3(at.0 - cx), r3(cy - at.1)], rot_deg: phi, side: side_of(x.f).into(), basis: format!("near {}", names.join(", ")) });
+        rep.suggested.push(Suggested { reference: x.f.reference.clone(), at: [r3(at.0 - cx), r3(cy - at.1)], rot_deg: phi, side: side_of(x.f).into(), basis: format!("near {}{}", names.join(", "), if over_silk { "; over silkscreen: move a designator" } else { "" }), over_silk });
     }
     for x in &loose {
         rep.unsuggested.push(format!("{}: nothing placed connects to it but ground and poured nets", x.f.reference));
@@ -616,6 +765,10 @@ pub fn suggest(l: &Loaded, only: &[String]) -> Result<Report> {
     rep.suggested.sort_by_key(|s| natural(&s.reference));
     for s in &rep.suggested {
         rep.toml += &format!("[[place]]  # {}\nref = \"{}\"\nat = [{}, {}]\nrot_deg = {}\nside = \"{}\"\n\n", s.basis, s.reference, s.at[0], s.at[1], s.rot_deg, s.side);
+    }
+    let over: Vec<&str> = rep.suggested.iter().filter(|s| s.over_silk).map(|s| s.reference.as_str()).collect();
+    if !over.is_empty() {
+        rep.warnings.push(warn("over-silk", format!("{} part(s) were given a place over silkscreen: {}. pcb place rejects such an entry as a silk_over_copper regression: move the designators there first, or choose another place", over.len(), over.join(", "))));
     }
     if !rep.unsuggested.is_empty() {
         rep.warnings.push(warn("unsuggested", format!("{} part(s) with no suggestion: {}", rep.unsuggested.len(), rep.unsuggested.join("; "))));

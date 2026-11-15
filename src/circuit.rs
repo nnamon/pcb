@@ -190,7 +190,7 @@ pub fn ohms(value: &str) -> Option<f64> {
 pub struct Decap {
     pub ic: String,
     pub net: String,
-    /// The IC's pins on the supply net.
+    /// The IC's supply pins on the net.
     pub ic_pins: Vec<String>,
     /// The IC's pins on ground nets, as (pin, net).
     pub ground_pins: Vec<(String, String)>,
@@ -210,7 +210,8 @@ pub fn decoupling_pairs(n: &Netlist) -> Vec<Decap> {
     let mut out = vec![];
     for c in n.comps.iter().filter(|c| is(&c.reference, &["U", "IC"])) {
         let Some(ps) = pins.get(c.reference.as_str()) else { continue };
-        let supply: BTreeSet<&str> = ps.iter().filter(|q| (q.2 == "power_in" || (q.2.is_empty() || q.2 == "passive") && supply_pin(q.1)) && !is_ground(q.3)).map(|q| q.3).collect();
+        let is_supply = |q: &(&str, &str, &str, &str)| (q.2 == "power_in" || (q.2.is_empty() || q.2 == "passive") && supply_pin(q.1)) && !is_ground(q.3);
+        let supply: BTreeSet<&str> = ps.iter().filter(|q| is_supply(q)).map(|q| q.3).collect();
         let ground_pins: Vec<(String, String)> = ps.iter().filter(|q| is_ground(q.3)).map(|q| (q.0.to_string(), q.3.to_string())).collect();
         for net in supply {
             let caps: Vec<(String, String, String, String)> = pins
@@ -222,7 +223,8 @@ pub fn decoupling_pairs(n: &Netlist) -> Vec<Decap> {
                 })
                 .collect();
             if !caps.is_empty() {
-                out.push(Decap { ic: c.reference.clone(), net: net.to_string(), ic_pins: ps.iter().filter(|q| q.3 == net).map(|q| q.0.to_string()).collect(), ground_pins: ground_pins.clone(), caps });
+                out.push(Decap { ic: c.reference.clone(), net: net.to_string(), // the pins that make it a supply net: an enable or strap pin tied to the rail has no loop of its own (review 27, 3)
+                    ic_pins: ps.iter().filter(|q| q.3 == net && is_supply(q)).map(|q| q.0.to_string()).collect(), ground_pins: ground_pins.clone(), caps });
             }
         }
     }
@@ -812,5 +814,14 @@ mod tests {
     fn i2c_by_net_name() {
         let n = nl(&[("U1", "MCU"), ("J1", "hdr"), ("R1", "10k")], &[("/sensors/SENSOR_SDA", &[("U1", "1", "PB7", "bidirectional"), ("J1", "1", "1", "passive")]), ("GND", &[("U1", "2", "GND", "passive"), ("R1", "1", "", "passive")]), ("X", &[("R1", "2", "", "passive"), ("J1", "2", "2", "passive")])]);
         assert_eq!(items(&n), ["i2c-pullup U1 /sensors/SENSOR_SDA"]);
+    }
+
+    // review 27, 3: an enable pin tied to the rail is not a supply pin, so it has no decoupling loop of its own
+    #[test]
+    fn a_decoupling_pair_holds_the_supply_pins_only() {
+        let n = nl(&[("U1", "ic"), ("C1", "100n")], &[("+3V3", &[("U1", "1", "VDD", "power_in"), ("U1", "3", "EN", "input"), ("U1", "5", "VDDIO", "passive"), ("C1", "1", "", "passive")]), ("GND", &[("U1", "2", "GND", "power_in"), ("C1", "2", "", "passive")])]);
+        let d = decoupling_pairs(&n);
+        assert_eq!(d.len(), 1);
+        assert_eq!(d[0].ic_pins, ["1", "5"]);
     }
 }

@@ -568,13 +568,33 @@ impl Board {
                     Some((a, b, c, d)) => (a.min(ax), b.min(ay), c.max(ax), d.max(ay)),
                 });
             };
-            for name in ["start", "end", "mid"] {
-                if let Some(p) = g.find(name) {
-                    add(p.num(1).unwrap_or(0.0), p.num(2).unwrap_or(0.0));
+            let pt = |name: &str| g.find(name).map(|p| (p.num(1).unwrap_or(0.0), p.num(2).unwrap_or(0.0)));
+            match (g.head(), pt("start"), pt("end"), pt("center")) {
+                // a rectangle is its four corners: two opposite ones are its box only at a quarter turn; a circle is
+                // the square about it at any turn (review 27, 4: a circle counted as the one point on its rim)
+                (Some("fp_rect"), Some(a), Some(c), _) => {
+                    for (x, y) in [a, (c.0, a.1), c, (a.0, c.1)] {
+                        add(x, y);
+                    }
                 }
-            }
-            for (x, y) in pts(g) {
-                add(x, y);
+                (Some("fp_circle"), _, Some(e), Some(c)) => {
+                    let r = (e.0 - c.0).hypot(e.1 - c.1);
+                    // the square's corners turned back, so that turned with the footprint they are the box's
+                    for (sx, sy) in [(-r, -r), (r, -r), (r, r), (-r, r)] {
+                        let (dx, dy) = rotate(sx, sy, -frot);
+                        add(c.0 + dx, c.1 + dy);
+                    }
+                }
+                _ => {
+                    for name in ["start", "end", "mid"] {
+                        if let Some(p) = pt(name) {
+                            add(p.0, p.1);
+                        }
+                    }
+                    for (x, y) in pts(g) {
+                        add(x, y);
+                    }
+                }
             }
         }
         Footprint {
@@ -636,6 +656,24 @@ impl Board {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_courtyard_is_its_whole_box_at_any_turn() {
+        // review 27, 4: a rectangle counted as two opposite corners and a circle as one point of its rim
+        let fp = |rot: f64, cy: &str| Board::from_str(format!(r#"(kicad_pcb (version 20260206) (footprint "x" (layer "F.Cu") (at 10 10 {rot}) (property "Reference" "J1") {cy}))"#)).unwrap().footprints[0].courtyard.unwrap();
+        let near = |a: (f64, f64, f64, f64), b: (f64, f64, f64, f64)| (a.0 - b.0).abs() < 1e-6 && (a.1 - b.1).abs() < 1e-6 && (a.2 - b.2).abs() < 1e-6 && (a.3 - b.3).abs() < 1e-6;
+        let rect = r#"(fp_rect (start -2 -1) (end 2 1) (layer "F.CrtYd"))"#;
+        assert!(near(fp(0.0, rect), (8.0, 9.0, 12.0, 11.0)));
+        assert!(near(fp(90.0, rect), (9.0, 8.0, 11.0, 12.0)));
+        // at 45 degrees a 4 x 2 rectangle's box is 3 / sqrt 2 either way
+        let h = 3.0 / 2f64.sqrt();
+        assert!(near(fp(45.0, rect), (10.0 - h, 10.0 - h, 10.0 + h, 10.0 + h)), "{:?}", fp(45.0, rect));
+        let circle = r#"(fp_circle (center 1 0) (end 4 0) (layer "F.CrtYd"))"#;
+        assert!(near(fp(0.0, circle), (8.0, 7.0, 14.0, 13.0)));
+        // turned 90 the centre is 1 mm above the origin (y up is y smaller) and the box is still 6 mm square
+        assert!(near(fp(90.0, circle), (7.0, 6.0, 13.0, 12.0)), "{:?}", fp(90.0, circle));
+        assert!(near(fp(30.0, circle), (10.0 + 30f64.to_radians().cos() - 3.0, 10.0 - 30f64.to_radians().sin() - 3.0, 10.0 + 30f64.to_radians().cos() + 3.0, 10.0 - 30f64.to_radians().sin() + 3.0)), "{:?}", fp(30.0, circle));
+    }
 
     #[test]
     fn outline_reads_rounded_rectangles_and_curves() {

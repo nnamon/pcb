@@ -337,17 +337,23 @@ pub fn via_current(b: &Board, nets: &BTreeMap<String, f64>) -> Vec<(String, Stri
     out
 }
 
-/// One IC supply net's decoupling loop.
+/// One IC supply net's decoupling loop: its worst supply pin's.
 pub struct Loop {
     pub ic: String,
     pub net: String,
+    /// The supply pin with the longest loop to its nearest capacitor, and that capacitor.
+    pub pin: String,
     pub cap: String,
     pub mm: f64,
+    /// How many supply pins the IC has on the net: with more than one the finding names the pin.
+    pub on_net: usize,
 }
 
-/// The shortest decoupling loop of each IC supply net: over its capacitors, the copper from the IC's pin to the
-/// capacitor plus the copper from the capacitor's ground pad to the IC's nearest ground pin. An IC with no ground
-/// pin, or whose copper is not joined, has no loop to measure.
+/// The decoupling loop of each IC supply net. For each of the IC's pins on the net, the shortest loop over the
+/// net's capacitors: the copper from the pin to the capacitor plus the copper from the capacitor's ground pad to
+/// the IC's nearest ground pin. The net's loop is its worst pin's, so an IC with a supply pin on each side and one
+/// capacitor is measured from the far pin (before 0.11.0 the nearest pin of all was taken, and such an IC passed).
+/// An IC with no ground pin has no loop to measure, and a pin no copper joins to a capacitor is DRC's to report.
 pub fn decap_loops(b: &Board, pairs: &[crate::circuit::Decap]) -> Vec<Loop> {
     let find = |r: &str, pin: &str| -> Vec<(usize, usize)> {
         b.footprints.iter().enumerate().filter(|(_, f)| f.reference == r).flat_map(|(fi, f)| f.pads.iter().enumerate().filter(|(_, q)| q.number == pin).map(move |(pi, _)| (fi, pi))).collect()
@@ -355,23 +361,33 @@ pub fn decap_loops(b: &Board, pairs: &[crate::circuit::Decap]) -> Vec<Loop> {
     let mut graphs: BTreeMap<String, Graph> = BTreeMap::new();
     let mut out = vec![];
     for d in pairs {
-        let mut best: Option<(f64, &str)> = None;
         for net in [d.net.as_str()].into_iter().chain(d.caps.iter().map(|c| c.3.as_str())) {
             if !graphs.contains_key(net) {
                 graphs.insert(net.to_string(), Graph::build(b, net));
             }
         }
-        let ic_supply: Vec<(usize, usize)> = d.ic_pins.iter().flat_map(|p| find(&d.ic, p)).collect();
-        for (cap, cap_supply, cap_ground, ground) in &d.caps {
+        // each capacitor's ground return, once
+        let returns: Vec<(&str, (usize, usize), f64)> = d.caps.iter().filter_map(|(cap, cap_supply, cap_ground, ground)| {
             let ic_ground: Vec<(usize, usize)> = d.ground_pins.iter().filter(|(_, n)| n == ground).flat_map(|(p, _)| find(&d.ic, p)).collect();
-            let (Some(cs), Some(cg)) = (find(cap, cap_supply).first().copied(), find(cap, cap_ground).first().copied()) else { continue };
-            let (Some(a), Some(c)) = (graphs[&d.net].path_mm(cs, &ic_supply), graphs[ground].path_mm(cg, &ic_ground)) else { continue };
-            if best.is_none_or(|x| a + c < x.0) {
-                best = Some((a + c, cap));
+            let (cs, cg) = (find(cap, cap_supply).first().copied()?, find(cap, cap_ground).first().copied()?);
+            Some((cap.as_str(), cs, graphs[ground].path_mm(cg, &ic_ground)?))
+        }).collect();
+        let mut worst: Option<(f64, &str, &str)> = None;
+        let mut pins: Vec<&String> = d.ic_pins.iter().collect();
+        pins.sort();
+        pins.dedup();
+        let on_net = pins.len();
+        for pin in pins {
+            // a pin of several pads (a split pad) is its nearest pad
+            let pads = find(&d.ic, pin);
+            let best = returns.iter().filter_map(|(cap, cs, back)| graphs[&d.net].path_mm(*cs, &pads).map(|a| (a + back, *cap))).min_by(|x, y| x.0.total_cmp(&y.0));
+            if let Some((mm, cap)) = best
+                && worst.is_none_or(|w| mm > w.0) {
+                worst = Some((mm, pin.as_str(), cap));
             }
         }
-        if let Some((mm, cap)) = best {
-            out.push(Loop { ic: d.ic.clone(), net: d.net.clone(), cap: cap.to_string(), mm: (mm * 100.0).round() / 100.0 });
+        if let Some((mm, pin, cap)) = worst {
+            out.push(Loop { ic: d.ic.clone(), net: d.net.clone(), pin: pin.to_string(), cap: cap.to_string(), mm: (mm * 100.0).round() / 100.0, on_net });
         }
     }
     out
@@ -517,5 +533,43 @@ mod tests {
         let tht = "(footprint \"x\" (layer \"F.Cu\") (at 10 2) (property \"Reference\" \"J\") (pad \"1\" thru_hole circle (at 0 0) (size 1.6 1.6) (drill 1) (layers \"*.Cu\") (net \"V\")))";
         let b = board(&[part("A", 0.0, 0.0, &[("1", 0.0, "V", "F.Cu")]), part("B", 20.0, 0.0, &[("1", 0.0, "V", "B.Cu")]), seg(0.0, 0.0, 10.0, 0.0, "F.Cu", "V"), seg(10.0, 0.0, 20.0, 0.0, "B.Cu", "V"), via(10.0, 0.0, "V"), seg(10.0, 0.0, 10.0, 2.0, "F.Cu", "V"), seg(10.0, 0.0, 10.0, 2.0, "B.Cu", "V"), tht.to_string()].concat());
         assert!(via_current(&b, &BTreeMap::from([("V".to_string(), 5.0)])).is_empty());
+    }
+    // 0.11.0: a four-layer stack. A via's barrel reaches the layers between its two ends and no others
+    #[test]
+    fn a_via_joins_only_the_layers_its_barrel_reaches() {
+        let layers = "(layers (0 \"F.Cu\" signal) (4 \"In1.Cu\" signal) (6 \"In2.Cu\" signal) (2 \"B.Cu\" signal))";
+        let blind = |x: f64, a: &str, c: &str| format!("(via blind (at {x} 0) (size 0.6) (drill 0.3) (layers \"{a}\" \"{c}\") (net \"V\"))");
+        let ends = [part("A", 0.0, 0.0, &[("1", 0.0, "V", "F.Cu")]), part("B", 20.0, 0.0, &[("1", 0.0, "V", "B.Cu")])].concat();
+        // front to In1 at x 5, In1 across, In1 to back at x 15: joined, 5 + 1.6 + 10 + 1.6 + 5
+        let through = board(&format!("{layers}{ends}{}{}{}{}{}", seg(0.0, 0.0, 5.0, 0.0, "F.Cu", "V"), blind(5.0, "F.Cu", "In1.Cu"), seg(5.0, 0.0, 15.0, 0.0, "In1.Cu", "V"), blind(15.0, "In1.Cu", "B.Cu"), seg(15.0, 0.0, 20.0, 0.0, "B.Cu", "V")));
+        assert_eq!(stack(&through), ["F.Cu", "In1.Cu", "In2.Cu", "B.Cu"]);
+        assert!((Graph::build(&through, "V").path_mm((0, 0), &[(1, 0)]).unwrap() - 23.2).abs() < 1e-6);
+        // the inner run on In2 instead: the first via stops at In1 and never reaches it
+        let missed = board(&format!("{layers}{ends}{}{}{}{}{}", seg(0.0, 0.0, 5.0, 0.0, "F.Cu", "V"), blind(5.0, "F.Cu", "In1.Cu"), seg(5.0, 0.0, 15.0, 0.0, "In2.Cu", "V"), blind(15.0, "In1.Cu", "B.Cu"), seg(15.0, 0.0, 20.0, 0.0, "B.Cu", "V")));
+        assert_eq!(Graph::build(&missed, "V").path_mm((0, 0), &[(1, 0)]), None);
+        // a fill on In2 joins the two vias only when both barrels pass through it
+        let zone = "(zone (net \"V\") (layer \"In2.Cu\") (polygon (pts (xy 0 -5) (xy 30 -5) (xy 30 5) (xy 0 5))) (filled_polygon (layer \"In2.Cu\") (pts (xy 0 -5) (xy 30 -5) (xy 30 5) (xy 0 5))))";
+        let plane = |first: &str| board(&format!("{layers}{ends}{}{}{}{}{zone}", seg(0.0, 0.0, 5.0, 0.0, "F.Cu", "V"), blind(5.0, "F.Cu", first), blind(15.0, "In1.Cu", "B.Cu"), seg(15.0, 0.0, 20.0, 0.0, "B.Cu", "V")));
+        assert!(Graph::build(&plane("B.Cu"), "V").path_mm((0, 0), &[(1, 0)]).is_some());
+        assert_eq!(Graph::build(&plane("In1.Cu"), "V").path_mm((0, 0), &[(1, 0)]), None);
+    }
+
+    // 0.11.0: an IC with a supply pin on each side and one capacitor beside the first. The loop is the far pin's
+    #[test]
+    fn the_decoupling_loop_is_the_worst_supply_pins() {
+        let ic = "(footprint \"x\" (layer \"F.Cu\") (at 10 0) (property \"Reference\" \"U1\") (pad \"1\" smd rect (at -3 0) (size 1 1) (layers \"F.Cu\") (net \"V\")) (pad \"2\" smd rect (at 0 0) (size 1 1) (layers \"F.Cu\") (net \"GND\")) (pad \"3\" smd rect (at 3 0) (size 1 1) (layers \"F.Cu\") (net \"V\")))";
+        let cap = "(footprint \"x\" (layer \"F.Cu\") (at 7 3) (property \"Reference\" \"C1\") (pad \"1\" smd rect (at 0 0) (size 1 1) (layers \"F.Cu\") (net \"V\")) (pad \"2\" smd rect (at 3 0) (size 1 1) (layers \"F.Cu\") (net \"GND\")))";
+        // V: C1.1 (7,3) up to U1.1 (7,0); U1.3 (13,0) joined round the top, 3 + 6 + 3 mm. GND: C1.2 (10,3) up to U1.2
+        let b = board(&[ic.to_string(), cap.to_string(), seg(7.0, 3.0, 7.0, 0.0, "F.Cu", "V"), seg(7.0, 0.0, 7.0, -3.0, "F.Cu", "V"), seg(7.0, -3.0, 13.0, -3.0, "F.Cu", "V"), seg(13.0, -3.0, 13.0, 0.0, "F.Cu", "V"), seg(10.0, 3.0, 10.0, 0.0, "F.Cu", "GND")].concat());
+        let d = crate::circuit::Decap { ic: "U1".into(), net: "V".into(), ic_pins: vec!["1".into(), "3".into()], ground_pins: vec![("2".into(), "GND".into())], caps: vec![("C1".into(), "1".into(), "2".into(), "GND".into())] };
+        let l = decap_loops(&b, &[d]);
+        assert_eq!(l.len(), 1);
+        // pin 1: 3 mm and 3 mm back; pin 3: 3 + 12 mm and 3 mm back
+        assert_eq!((l[0].pin.as_str(), l[0].cap.as_str(), l[0].mm, l[0].on_net), ("3", "C1", 18.0, 2));
+        // with pin 3 joined to nothing, pin 1 is all there is to measure
+        let open = board(&[ic.to_string(), cap.to_string(), seg(7.0, 3.0, 7.0, 0.0, "F.Cu", "V"), seg(10.0, 3.0, 10.0, 0.0, "F.Cu", "GND")].concat());
+        let d = crate::circuit::Decap { ic: "U1".into(), net: "V".into(), ic_pins: vec!["1".into(), "3".into()], ground_pins: vec![("2".into(), "GND".into())], caps: vec![("C1".into(), "1".into(), "2".into(), "GND".into())] };
+        let l = decap_loops(&open, &[d]);
+        assert_eq!((l[0].pin.as_str(), l[0].mm, l[0].on_net), ("1", 6.0, 2));
     }
 }
