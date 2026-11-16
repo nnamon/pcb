@@ -342,7 +342,11 @@ Two boards made with `pcb` from `pcb new` to `pcb release`, each with its schema
 | Folder | Board |
 | --- | --- |
 | [`examples/usb-buck/`](examples/usb-buck/) | Two layers: USB-C in, a TPS54331 buck to 3.3 V at 1.5 A, a CH32V003 supervisor. Hand-laid power nets with `carries`, `[[near]]` rules from the datasheet's layout section, `[[edge]] from = "body"` |
-| [`examples/rp2040-dev/`](examples/rp2040-dev/) | Four layers: an RP2040 with flash, crystal and USB, ground on both inner layers and a 3.3 V pour on the back |
+| [`examples/rp2040-dev/`](examples/rp2040-dev/) | Four layers: an RP2040 with flash, crystal and USB, a ground plane and a 3.3 V plane inside, a via to the plane beside each supply pad |
+
+| usb-buck | rp2040-dev |
+| --- | --- |
+| ![usb-buck, front](examples/usb-buck/docs/usb-buck_v0.1.0_top.png) | ![rp2040-dev, front](examples/rp2040-dev/docs/rp2040-dev_v0.1.0_top.png) |
 
 ## Also in this repository
 

@@ -4,6 +4,18 @@ Status: v0.1.0, an example project in the `pcb` repository. Not ordered and not 
 
 A USB-C powered 3.3 V supply for the bench: 5 V in, 3.3 V at up to 1.5 A on a screw terminal, with a CH32V003 that can switch the output, read it, and read how much current the USB source offers. It exists to show a board taken through `pcb` from `pcb new` to `pcb release`, and the files here are the ones those commands made.
 
+## Renders
+
+The board as it will look made, from `pcb render --look`: the front, with USB-C on the left, the regulator along the top, the screw terminal on the right, and the back, with the labels.
+
+| Front | Back |
+| --- | --- |
+| ![usb-buck front](docs/usb-buck_v0.1.0_top.png) | ![usb-buck back](docs/usb-buck_v0.1.0_bottom.png) |
+
+The copper, from `pcb render`: front tracks in red, back tracks in blue, each pad named with its net.
+
+![usb-buck copper](docs/usb-buck_v0.1.0_copper.png)
+
 ## Requirements brief
 
 | Item | Requirement |

@@ -4,6 +4,18 @@ Status: v0.1.0, an example project in the `pcb` repository. Not ordered and not 
 
 A small RP2040 board on four layers: USB-C, 16 MB of flash, a 12 MHz crystal, two rows of pin headers on a 20.32 mm spacing for a breadboard, and a four-way JST-SH socket for I2C. It exists to show a four-layer board taken through `pcb` from `pcb new` to `pcb release`.
 
+## Renders
+
+The board as it will look made, from `pcb render --look`: the front, with USB-C at the top, the RP2040 in the middle, the I2C socket at the bottom, and the back, with the labels.
+
+| Front | Back |
+| --- | --- |
+| ![rp2040-dev front](docs/rp2040-dev_v0.1.0_top.png) | ![rp2040-dev back](docs/rp2040-dev_v0.1.0_bottom.png) |
+
+The copper, from `pcb render`: front tracks in red, back tracks in blue, each pad named with its net.
+
+![rp2040-dev copper](docs/rp2040-dev_v0.1.0_copper.png)
+
 ## Requirements brief
 
 | Item | Requirement |
