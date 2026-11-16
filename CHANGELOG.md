@@ -2,6 +2,21 @@
 
 The minor version is the milestone (see "Milestones" in `DESIGN.md`): 0.4.0 is M4. A patch is a fix within a milestone. Review reports are in `docs/reviews/`.
 
+## 0.12.0 (16 Nov 2026)
+
+What laying out two example boards found. A new MINOR: a part's courtyard now holds its body, so a board whose footprints are replaced can fail `courtyards_overlap` or an `[[edge]] from = "body"` rule; `circuit` and `decap-loop` now judge a regulator by its `VIN` and `VSENSE` pins. A project moves its `[project] pcb` pin to `"0.12"` and runs `pcb check` again. `DESIGN.md`, "What two example boards found".
+
+- **Courtyards hold the body.** JLCPCB gives each part's body as a filled outline, which `pcb` did not read: every courtyard was the pads' box. The outline is now drawn on F.Fab and the courtyard goes round it. A USB-C receptacle's courtyard reaches its mouth, 1.7 mm past its pads, and a screw terminal's is 10.2 mm by 7.8 mm where it was 7.4 mm by 2.4 mm.
+- **`[nets.<NET>] carries`** (new key) names the parts or pads a net's current flows between. `width-current` and `via-current` then judge only the copper between them, so a sense resistor or an LED on a power rail is not held to `current_a`. On `examples/usb-buck` it clears five `via-current` and four `width-current` findings. Named pads `pcb` finds no copper between are judged on the whole net.
+- **`pcb sync --refit`** (new option) replaces, where it stands, each part whose courtyard is not the one its footprint gives now; without it `pcb sync` warns `courtyard-old`. A board made before 0.12.0 needs it to gain the new courtyards.
+- **`pcb edit --project DIR`** (new option) accepts a via or track left hanging on a net that has a `[[zone]]`, for ground vias laid before the pour.
+- **`circuit`:** `feedback` reads a pin named `VSENSE`; a pin named `VIN`, `PVIN` or `AVIN` is a supply pin, for `decoupling` and the decoupling loop, and an amplifier's `VIN+`, `VIN1-`, `VIN_P` or `VIN_SNS` is not.
+- **`pcb check`** ends with what its name-reading checks found to judge and every decoupling loop it measured (`data.read`, new and required in `schemas/check.json`).
+- **Examples:** `examples/usb-buck` and `examples/rp2040-dev`, with a test step that runs `pcb sync`, `parts`, `check --fab`, `gate status` and `release` on each.
+- **Tests:** `tests/cases/v012_cases.py` (new step): the body outline through `pcb sync` to an `[[edge]]` rule, `carries` with a branch behind a via, `pcb edit --project`, a regulator's `VIN` and `VSENSE`, an amplifier's `VIN+`, and `data.read`.
+
+Not done: no command places the vias a supply plane needs at each pad. A via counts as 1.6 mm in every copper length, whatever layers it joins. `pcb search` finds nothing for some plain descriptions and for LCSC codes. `class = "critical"` still means both "the router leaves it" and "wants ground beneath". `pcb place --suggest` does not put capacitors on supply pins before other parts. `[quality] max_segments_per_10mm` does not allow for a net's pad count. README, "Known limits". Review: `docs/reviews/28_0.12.0.md`.
+
 ## 0.11.0 (15 Nov 2026)
 
 What 0.10.0 listed as not done. A new MINOR: a board that passed can fail on `quality` (`decap-loop`, now the worst supply pin's) or `silk-owner` (designators are placed by their real width), and `pcb place` refuses a pad in a cut-out, so a project moves its `[project] pcb` pin to `"0.11"` and runs `pcb check` again. `DESIGN.md`, "The body, the worst pin and the silkscreen".

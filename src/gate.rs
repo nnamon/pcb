@@ -129,11 +129,7 @@ impl Gate {
         Ok(Some(copy.to_string_lossy().to_string()))
     }
 
-    pub fn finish(&self, candidate: &str, out_path: &str, has_zones: bool) -> Result<GateResult> {
-        self.finish_allowing(candidate, out_path, has_zones, &[])
-    }
-
-    /// As `finish`, with DRC kinds the owner accepts (`pcb.toml [[drc_allow]]`): a kind and nets that grow by no
+    /// Writes the candidate if DRC got no worse, with DRC kinds the owner accepts (`pcb.toml [[drc_allow]]`): a kind and nets that grow by no
     /// more than its `max` is reported in `allowed`, not as a regression.
     pub fn finish_allowing(&self, candidate: &str, out_path: &str, has_zones: bool, allow: &[crate::project::DrcAllow]) -> Result<GateResult> {
         let cand = self.work.join("candidate.kicad_pcb");

@@ -9,7 +9,8 @@
 //! are A1B12, A5 and so on); the symbol's pin numbers are the same numbers.
 //!
 //! Converted: pads (rectangle, oval, ellipse, polygon; SMD on either side, plated holes and slots), unplated holes,
-//! silkscreen lines, circles and arcs, and a courtyard round the pads and the body outline (layer 99). Not
+//! silkscreen lines, circles and arcs, the body outline (layer 99, drawn on F.Fab), and a courtyard round the pads
+//! and that outline. Not
 //! converted: 3D models, text, document layers.
 
 use crate::sexpr::{fmt_num as n, quote as q};
@@ -99,6 +100,16 @@ fn path_points(d: &str) -> Result<Vec<(f64, f64)>> {
         bail!("odd point list {d:?}");
     }
     Ok(v.chunks(2).map(|c| (c[0], c[1])).collect())
+}
+
+/// The corners of a filled outline drawn as straight lines, `M x y L x y ... Z`. None for a path with a curve
+/// in it or under three corners: the caller then leaves that outline out.
+fn region_points(d: &str) -> Option<Vec<(f64, f64)>> {
+    if d.chars().any(|c| c.is_ascii_alphabetic() && !matches!(c, 'M' | 'L' | 'Z' | 'e' | 'E')) {
+        return None;
+    }
+    let v: Vec<f64> = d.replace(['M', 'L', 'Z', ','], " ").split_whitespace().map(|t| t.parse::<f64>().ok()).collect::<Option<_>>()?;
+    (v.len() >= 6 && v.len().is_multiple_of(2)).then(|| v.chunks(2).map(|c| (c[0], c[1])).collect())
 }
 
 /// An SVG arc path `M x y A rx ry rot large sweep x y` as points along it (EasyEDA's silkscreen arcs).
@@ -282,6 +293,21 @@ pub fn footprint(raw: &Value, name: &str) -> Result<(String, Vec<EPad>)> {
                 grow(x + d / 2.0, y + d / 2.0);
                 let _ = writeln!(pads_out, "    (pad \"\" np_thru_hole circle (at {} {}) (size {} {}) (drill {}) (layers \"*.Cu\" \"*.Mask\"))", n(x), n(y), n(d), n(d), n(d));
             }
+            // the body: JLCPCB gives it as one filled outline on layer 99, and a 5 mm screw terminal's or a USB-C
+            // receptacle's reaches well past its pads (C474881: 10 mm by 7.6 mm about pads 7.2 mm by 2.2 mm)
+            // only a `solid` region is a body (a `cutout` is a hole in one), and a path of several outlines
+            // (`M ... Z M ... Z`) is each of them (review 28, 8)
+            "SOLIDREGION" if f.get(1) == Some(&"99") && f.get(4).is_none_or(|k| k.trim().is_empty() || k.trim() == "solid") => {
+                for part in f.get(3).copied().unwrap_or("").split('M').filter(|p| !p.trim().is_empty()) {
+                    let Some(pts) = region_points(part) else { continue };
+                    let pts: Vec<(f64, f64)> = pts.into_iter().map(|(a, b)| loc(a, b)).collect();
+                    for (i, &(a, b)) in pts.iter().enumerate() {
+                        grow(a, b);
+                        let (c, d) = pts[(i + 1) % pts.len()];
+                        let _ = writeln!(gfx, "    (fp_line (start {} {}) (end {} {}) (stroke (width 0.1) (type solid)) (layer \"F.Fab\"))", n(a), n(b), n(c), n(d));
+                    }
+                }
+            }
             "TRACK" | "ARC" | "CIRCLE" => {
                 let (layer, width) = match f[0] {
                     "CIRCLE" => (f.get(5).copied().unwrap_or(""), f.get(4).copied().unwrap_or("0")),
@@ -362,6 +388,28 @@ mod tests {
         let (t, p) = footprint(&c, "T").unwrap();
         assert!(t.contains("(pad \"1\" smd rect (at 2.54 0 0) (size 1.016 0.508)"), "{t}");
         assert_eq!(p[0].number, "1");
+    }
+
+    #[test]
+    fn the_courtyard_takes_in_the_body_outline() {
+        // source: examples/usb-buck, 16 Nov 2026. JLCPCB gives every body as a SOLIDREGION on layer 99; pcb read only
+        // lines, arcs and circles there, so a screw terminal's courtyard was its two pads
+        let pad = "PAD~RECT~4010~3000~4~2~1~~1~0~4008 2999 4012 2999 4012 3001 4008 3001~0~gge1~0~~Y~0";
+        let body = "SOLIDREGION~99~~M 3980 2990 L 4020 2990 L 4020 3015 L 3980 3015 Z ~solid~gge9~~~~0";
+        let (t, _) = footprint(&comp(&[pad, body], &[]), "T").unwrap();
+        assert!(t.contains("(fp_rect (start -5.18 -2.64) (end 5.18 3.91)") && t.contains("(fp_line (start -5.08 -2.54) (end 5.08 -2.54) (stroke (width 0.1) (type solid)) (layer \"F.Fab\"))"), "{t}");
+        // a cut-out is no body; a path of two outlines is both, with no line between them (review 28, 8)
+        let cut = "SOLIDREGION~99~~M 3900 2900 L 4100 2900 L 4100 3100 L 3900 3100 Z ~cutout~gge9~~~~0";
+        let (t, _) = footprint(&comp(&[pad, cut], &[]), "T").unwrap();
+        assert!(t.contains("(fp_rect (start 1.932 -0.354) (end 3.148 0.354)"), "{t}");
+        let two = "SOLIDREGION~99~~M 3980 2990 L 3990 2990 L 3990 3000 Z M 4010 3005 L 4020 3005 L 4020 3015 Z ~solid~gge9~~~~0";
+        let (t, _) = footprint(&comp(&[pad, two], &[]), "T").unwrap();
+        assert!(t.contains("(fp_rect (start -5.18 -2.64) (end 5.18 3.91)") && t.matches("\"F.Fab\"))").count() == 6 && !t.contains("(start -2.54 0) (end 2.54 1.27)"), "{t}");
+        // without one, or with a curve in it, the courtyard is the pads'
+        for other in ["SOLIDREGION~100~~M 3980 2990 L 4020 2990 L 4020 3015 L 3980 3015 Z ~solid~gge9~~~~0", "SOLIDREGION~99~~M 3980 2990 A 5 5 0 0 1 4020 2990 L 4020 3015 Z ~solid~gge9~~~~0"] {
+            let (t, _) = footprint(&comp(&[pad, other], &[]), "T").unwrap();
+            assert!(t.contains("(fp_rect (start 1.932 -0.354) (end 3.148 0.354)"), "{t}");
+        }
     }
 
     #[test]

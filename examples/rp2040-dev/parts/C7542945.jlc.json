@@ -1,0 +1,69 @@
+{
+  "fetched": "2026-11-16",
+  "part": {
+    "attributes": [
+      {
+        "attribute_name_en": "Operating Temperature",
+        "attribute_value_name": "-40℃~+85℃"
+      },
+      {
+        "attribute_name_en": "Power Dissipation",
+        "attribute_value_name": "800mW"
+      },
+      {
+        "attribute_name_en": "Voltage - Max",
+        "attribute_value_name": "16V"
+      },
+      {
+        "attribute_name_en": "Time to Trip(Max)",
+        "attribute_value_name": "100ms"
+      },
+      {
+        "attribute_name_en": "Length",
+        "attribute_value_name": "3.6mm"
+      },
+      {
+        "attribute_name_en": "Resistance - Initial (Ri) (Min)",
+        "attribute_value_name": "150mΩ"
+      },
+      {
+        "attribute_name_en": "Trip Current",
+        "attribute_value_name": "1A"
+      },
+      {
+        "attribute_name_en": "Pitch",
+        "attribute_value_name": "-"
+      },
+      {
+        "attribute_name_en": "Hold Current",
+        "attribute_value_name": "500mA"
+      },
+      {
+        "attribute_name_en": "Height",
+        "attribute_value_name": "1mm"
+      },
+      {
+        "attribute_name_en": "Current - Max",
+        "attribute_value_name": "100A"
+      },
+      {
+        "attribute_name_en": "Width",
+        "attribute_value_name": "1.9mm"
+      },
+      {
+        "attribute_name_en": "Resistance - Post Trip (R1) (Max)",
+        "attribute_value_name": "700mΩ"
+      }
+    ],
+    "componentBrandEn": "LUTE",
+    "componentCode": "C7542945",
+    "componentLibraryType": "expand",
+    "componentModelEn": "1206L050/16NR",
+    "componentProductType": 0,
+    "componentSpecificationEn": "1206",
+    "componentTypeEn": "Resettable Fuses",
+    "describe": "-40℃~+85℃ 1.9mm 100A 100ms 150mΩ 16V 1A 1mm 3.6mm 500mA 700mΩ 800mW 1206 Resettable Fuses ROHS",
+    "preferredComponentFlag": false,
+    "stockCount": 36856
+  }
+}

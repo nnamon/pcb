@@ -1,0 +1,45 @@
+{
+  "fetched": "2026-11-16",
+  "part": {
+    "attributes": [
+      {
+        "attribute_name_en": "Current - Saturation(Isat)",
+        "attribute_value_name": "3.9A"
+      },
+      {
+        "attribute_name_en": "Inductance",
+        "attribute_value_name": "6.8uH"
+      },
+      {
+        "attribute_name_en": "Type",
+        "attribute_value_name": "Magnetic Shielded Inductor"
+      },
+      {
+        "attribute_name_en": "Tolerance",
+        "attribute_value_name": "±20%"
+      },
+      {
+        "attribute_name_en": "Current Rating",
+        "attribute_value_name": "3A"
+      },
+      {
+        "attribute_name_en": "Application Grade",
+        "attribute_value_name": "Consumer grade"
+      },
+      {
+        "attribute_name_en": "DC Resistance(DCR)",
+        "attribute_value_name": "35mΩ"
+      }
+    ],
+    "componentBrandEn": "CENKER",
+    "componentCode": "C354631",
+    "componentLibraryType": "expand",
+    "componentModelEn": "CKCS6045-6.8uH/M",
+    "componentProductType": 0,
+    "componentSpecificationEn": "SMD,6x6mm",
+    "componentTypeEn": "Power Inductors",
+    "describe": "3.9A 35mΩ 3A 6.8uH Magnetic Shielded Inductor ±20% SMD,6x6mm Power Inductors ROHS",
+    "preferredComponentFlag": false,
+    "stockCount": 40452
+  }
+}

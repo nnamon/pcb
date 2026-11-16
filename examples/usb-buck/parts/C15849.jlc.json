@@ -1,0 +1,33 @@
+{
+  "fetched": "2026-11-16",
+  "part": {
+    "attributes": [
+      {
+        "attribute_name_en": "Voltage Rating",
+        "attribute_value_name": "50V"
+      },
+      {
+        "attribute_name_en": "Tolerance",
+        "attribute_value_name": "±10%"
+      },
+      {
+        "attribute_name_en": "Capacitance",
+        "attribute_value_name": "1uF"
+      },
+      {
+        "attribute_name_en": "Temperature Coefficient",
+        "attribute_value_name": "X5R"
+      }
+    ],
+    "componentBrandEn": "Samsung Electro-Mechanics",
+    "componentCode": "C15849",
+    "componentLibraryType": "base",
+    "componentModelEn": "CL10A105KB8NNNC",
+    "componentProductType": 0,
+    "componentSpecificationEn": "0603",
+    "componentTypeEn": "Multilayer Ceramic Capacitors MLCC - SMD/SMT",
+    "describe": "1uF 50V X5R ±10% 0603 Multilayer Ceramic Capacitors MLCC - SMD/SMT ROHS",
+    "preferredComponentFlag": false,
+    "stockCount": 13152102
+  }
+}

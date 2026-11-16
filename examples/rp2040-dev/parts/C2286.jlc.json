@@ -1,0 +1,73 @@
+{
+  "fetched": "2026-11-16",
+  "part": {
+    "attributes": [
+      {
+        "attribute_name_en": "Mounting Style",
+        "attribute_value_name": "-"
+      },
+      {
+        "attribute_name_en": "Wavelength - Dominant",
+        "attribute_value_name": "615nm~630nm"
+      },
+      {
+        "attribute_name_en": "Operating Temperature",
+        "attribute_value_name": "-40℃~+85℃"
+      },
+      {
+        "attribute_name_en": "Color Temperature",
+        "attribute_value_name": "-"
+      },
+      {
+        "attribute_name_en": "Test Current",
+        "attribute_value_name": "20mA"
+      },
+      {
+        "attribute_name_en": "Viewing Angle",
+        "attribute_value_name": "120°"
+      },
+      {
+        "attribute_name_en": "Lamp Holder Type",
+        "attribute_value_name": "1.6mm x 0.8mm square LED"
+      },
+      {
+        "attribute_name_en": "Luminous Intensity",
+        "attribute_value_name": "300mcd"
+      },
+      {
+        "attribute_name_en": "Power(Watts)",
+        "attribute_value_name": "40mW"
+      },
+      {
+        "attribute_name_en": "Diode Configuration",
+        "attribute_value_name": "Discrete Diode"
+      },
+      {
+        "attribute_name_en": "Illumination Color",
+        "attribute_value_name": "Red"
+      },
+      {
+        "attribute_name_en": "Lens Color",
+        "attribute_value_name": "Water Clear"
+      },
+      {
+        "attribute_name_en": "Peak Wavelength",
+        "attribute_value_name": "645nm"
+      },
+      {
+        "attribute_name_en": "Voltage - Forward(Vf)",
+        "attribute_value_name": "1.8V~2.4V"
+      }
+    ],
+    "componentBrandEn": "Hubei KENTO Elec",
+    "componentCode": "C2286",
+    "componentLibraryType": "base",
+    "componentModelEn": "KT-0603R",
+    "componentProductType": 0,
+    "componentSpecificationEn": "0603",
+    "componentTypeEn": "LED Indication - Discrete",
+    "describe": "-40℃~+85℃ 1.6mm x 0.8mm square LED 1.8V~2.4V 120° 20mA 300mcd 40mW 615nm~630nm 645nm Discrete Diode Red Water Clear 0603 LED Indication - Discrete ROHS",
+    "preferredComponentFlag": false,
+    "stockCount": 5739172
+  }
+}

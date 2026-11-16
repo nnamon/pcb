@@ -1,0 +1,61 @@
+{
+  "fetched": "2026-11-16",
+  "part": {
+    "attributes": [
+      {
+        "attribute_name_en": "Operating Temperature",
+        "attribute_value_name": "-30℃~+80℃"
+      },
+      {
+        "attribute_name_en": "Number of Ports",
+        "attribute_value_name": "1"
+      },
+      {
+        "attribute_name_en": "Length",
+        "attribute_value_name": "7.35mm"
+      },
+      {
+        "attribute_name_en": "Current Rating-Power",
+        "attribute_value_name": "5A"
+      },
+      {
+        "attribute_name_en": "Voltage Rating",
+        "attribute_value_name": "20V"
+      },
+      {
+        "attribute_name_en": "Connector Type",
+        "attribute_value_name": "Type-C"
+      },
+      {
+        "attribute_name_en": "Number of Contacts",
+        "attribute_value_name": "16P"
+      },
+      {
+        "attribute_name_en": "Gender",
+        "attribute_value_name": "Female"
+      },
+      {
+        "attribute_name_en": "Connect-Disconnect Life",
+        "attribute_value_name": "10,000 cycles"
+      },
+      {
+        "attribute_name_en": "Mounting Type",
+        "attribute_value_name": "Surface Mount, Right Angle"
+      },
+      {
+        "attribute_name_en": "Protocol Standard",
+        "attribute_value_name": "-"
+      }
+    ],
+    "componentBrandEn": "Korean Hroparts Elec",
+    "componentCode": "C165948",
+    "componentLibraryType": "expand",
+    "componentModelEn": "TYPE-C-31-M-12",
+    "componentProductType": 0,
+    "componentSpecificationEn": "SMD",
+    "componentTypeEn": "USB Connectors",
+    "describe": "-30℃~+80℃ 1 10,000 cycles 16P 20V 5A 7.35mm Female Surface Mount, Right Angle Type-C SMD USB Connectors ROHS",
+    "preferredComponentFlag": false,
+    "stockCount": 525589
+  }
+}

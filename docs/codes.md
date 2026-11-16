@@ -89,6 +89,7 @@ Every `pcb` error and warning carries one of these codes (see `src/contract.rs` 
 | `second-run-failed` | route | The router's second run (no region keep-outs) failed or timed out; the first run's result stands |
 | `join-outside-region` | route | The router joined tracks wholly outside the region in their middle; they were left unsplit |
 | `unplaced` | sync, place | Parts added beside the board, or with no `[[place]]` and off the board |
+| `courtyard-old` | sync | Parts whose courtyard on the board is not the one their footprint gives now: made before 0.12.0, round the pads alone. `pcb sync --refit` replaces them where they stand, copper kept; edits to their silkscreen are lost |
 | `ripped` | place | Tracks and vias on a moved part's pads were removed; route those nets again |
 | `over-silk` | place --suggest | Parts given a place where their pads or silkscreen meet silkscreen or pads already there, because every clear place was over 3 mm farther from their connections. `pcb place` rejects such an entry as a `silk_over_copper` regression: move the designators there first, or choose another place |
 | `unsuggested` | place --suggest | Parts it found no place for: connected only to ground and poured nets, or with no room within 20 mm of the pads they connect to. Place them by hand |
@@ -107,6 +108,7 @@ Every `pcb` error and warning carries one of these codes (see `src/contract.rs` 
 | `route-partial` | route | The result was worse only where some nets' new copper ran; that copper was dropped (`data.dropped_nets`) and the rest written. Route those nets again, or lay them with `pcb edit` |
 | `erc-warnings` | check | KiCad's ERC reported warnings on the schematic (counted by type); they do not fail the check |
 | `stated-unmatched` | check | A `[nets.<NET>] voltage_v` or `[parts.<LCSC>] vref_v` names no net or part of the netlist, so the circuit checks do not read it. Name the net in full (`/sheet/NET`) and the LCSC code as the schematic writes it |
+| `carries-unjoined` | check | Pads a net's `carries` names that `pcb` finds joined to none of the others by copper it reads: `width-current` and `via-current` judge nothing at them. Name the pads the current does flow between, or check that copper by hand |
 | `erc-skipped` | check | `[project] netlist` is a `.net` file, so KiCad's ERC did not run. Run ERC where the schematic is drawn |
 | `basic-other-package` | search | No Basic or Preferred part for the words in the asked package; Basic parts in other packages are listed |
 | `standard-only` | search | Parts that need Standard assembly were left out; `--standard` lists them |

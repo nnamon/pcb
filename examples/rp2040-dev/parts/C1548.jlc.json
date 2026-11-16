@@ -1,0 +1,33 @@
+{
+  "fetched": "2026-11-16",
+  "part": {
+    "attributes": [
+      {
+        "attribute_name_en": "Voltage Rating",
+        "attribute_value_name": "50V"
+      },
+      {
+        "attribute_name_en": "Tolerance",
+        "attribute_value_name": "±5%"
+      },
+      {
+        "attribute_name_en": "Capacitance",
+        "attribute_value_name": "15pF"
+      },
+      {
+        "attribute_name_en": "Temperature Coefficient",
+        "attribute_value_name": "C0G"
+      }
+    ],
+    "componentBrandEn": "FH (Guangdong Fenghua Advanced Tech)",
+    "componentCode": "C1548",
+    "componentLibraryType": "base",
+    "componentModelEn": "0402CG150J500NT",
+    "componentProductType": 0,
+    "componentSpecificationEn": "0402",
+    "componentTypeEn": "Multilayer Ceramic Capacitors MLCC - SMD/SMT",
+    "describe": "15pF 50V C0G ±5% 0402 Multilayer Ceramic Capacitors MLCC - SMD/SMT ROHS",
+    "preferredComponentFlag": false,
+    "stockCount": 971508
+  }
+}

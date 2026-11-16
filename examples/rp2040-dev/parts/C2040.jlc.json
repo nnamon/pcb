@@ -1,0 +1,57 @@
+{
+  "fetched": "2026-11-16",
+  "part": {
+    "attributes": [
+      {
+        "attribute_name_en": "Operating Temperature",
+        "attribute_value_name": "-20℃~+85℃"
+      },
+      {
+        "attribute_name_en": "CPU Maximum Speed",
+        "attribute_value_name": "133MHz"
+      },
+      {
+        "attribute_name_en": "Program Memory Type",
+        "attribute_value_name": "External"
+      },
+      {
+        "attribute_name_en": "Voltage - Supply",
+        "attribute_value_name": "1.8V~3.3V"
+      },
+      {
+        "attribute_name_en": "RAM Size",
+        "attribute_value_name": "264KB"
+      },
+      {
+        "attribute_name_en": "Core Size",
+        "attribute_value_name": "32 Bit"
+      },
+      {
+        "attribute_name_en": "CPU Core",
+        "attribute_value_name": "ARM Cortex-M0+"
+      },
+      {
+        "attribute_name_en": "Number of I/O",
+        "attribute_value_name": "30"
+      },
+      {
+        "attribute_name_en": "ADC (Bit)",
+        "attribute_value_name": "12bit"
+      },
+      {
+        "attribute_name_en": "Oscillator Type",
+        "attribute_value_name": "Built-in+External"
+      }
+    ],
+    "componentBrandEn": "Raspberry Pi",
+    "componentCode": "C2040",
+    "componentLibraryType": "expand",
+    "componentModelEn": "RP2040",
+    "componentProductType": 0,
+    "componentSpecificationEn": "LQFN-56(7x7)",
+    "componentTypeEn": "Microcontrollers (MCU/MPU/SOC)",
+    "describe": "12bit 133MHz 30 LQFN-56(7x7) Microcontrollers (MCU/MPU/SOC) ROHS",
+    "preferredComponentFlag": false,
+    "stockCount": 78354
+  }
+}

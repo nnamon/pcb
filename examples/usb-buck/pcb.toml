@@ -1,0 +1,534 @@
+# pcb project file, written by `pcb new`. Keys: DESIGN.md in the pcb repository, "Project file".
+schema = 1
+
+[project]
+name = "usb-buck"
+version = "0.1.0"
+pcb = "0.12"                  # the pcb version this project is built with; another MINOR is refused
+board = "hw/usb-buck.kicad_pcb"
+netlist = "hw/usb-buck.kicad_sch"
+layers = 2
+fab = "jlcpcb-2layer-1.6mm"
+
+[outline]
+rect_mm = [48, 30]
+
+[finish]
+mask = "green"
+silk = "white"
+copper = "hasl-lead-free"
+
+[assembly]
+service = "economic"           # pcb check holds layers and [finish] to what Economic assembly takes
+machine_sides = ["top"]
+hand_fit = ["J2", "J3"]        # through-hole, soldered by hand after delivery
+boards = 5
+
+[decisions]                    # owner decisions the agent must not re-ask: key = { text = "...", date = "YYYY-MM-DD" }
+
+# The four power nets are laid whole by hand (scripts/v0.1.0_power.json, v0.1.0_vbus.json), so the router finds
+# nothing of them to lay. Only PH is critical: that class also asks for ground under the track, which a switch
+# node needs and a DC rail does not. carries names the parts each net's current flows between, so a branch to a sense resistor or an LED is not
+# held to current_a.
+# Currents at the rated load: 1.5 A out at 3.3 V is 1.3 A in at 4.5 V and 85 % efficiency; the switch node carries
+# the inductor's peak, 1.5 A plus half the 0.43 A ripple (docs/design.md).
+[nets.VBUS]
+class = "power"
+current_a = 1.5
+carries = ["J1", "F1"]
+
+[nets.V5]
+class = "power"
+current_a = 1.5
+carries = ["F1", "C1", "U1"]
+voltage_v = 5.0
+
+[nets.PH]
+class = "critical"            # the switch node: laid by hand, short and wide
+current_a = 1.8
+carries = ["U1", "D3", "L1"]
+
+[nets.V3V3]
+class = "power"
+current_a = 1.5
+carries = ["L1", "C4", "C5", "J2"]
+
+[nets.GND]
+current_a = 1.5
+carries = ["J1", "C1", "D3", "U1", "C4", "C5", "J2"]
+
+[parts.C9865]
+vref_v = 0.8
+source = "TPS54331 datasheet SLVS839H, 6.5 Electrical Characteristics: voltage reference 0.772 V to 0.828 V, 0.8 V typical"
+
+# TPS54331 datasheet 8.4.1: the input capacitor at VIN and the catch diode's anode, the diode and inductor at PH
+[[near]]
+part = "C1"
+to = "U1.2"
+max_mm = 4.0
+why = "input capacitor at VIN, TPS54331 datasheet 8.4.1"
+
+[[near]]
+part = "C2"
+to = "U1.2"
+max_mm = 6.0
+why = "high-frequency input bypass, TPS54331 datasheet 8.2.2.4"
+
+[[near]]
+part = "C3"
+to = "U1.1"
+max_mm = 3.0
+why = "bootstrap capacitor between BOOT and PH, TPS54331 datasheet 8.2.2.8"
+
+[[near]]
+part = "D3"
+to = "U1.8"
+max_mm = 4.5
+why = "catch diode at PH, TPS54331 datasheet 8.4.1"
+
+[[near]]
+part = "L1"
+to = "U1.8"
+max_mm = 8.0
+why = "inductor at PH, to keep the switch node's copper small, TPS54331 datasheet 8.4.1"
+
+[[near]]
+part = "C4"
+to = "L1.2"
+max_mm = 6.0
+why = "output capacitor at the inductor"
+
+[[near]]
+part = "C5"
+to = "L1.2"
+max_mm = 8.0
+why = "output capacitor at the inductor"
+
+[[near]]
+part = "C8"
+to = "U1.4"
+max_mm = 3.0
+why = "slow-start capacitor at SS; the pin sources 2 uA"
+
+[[near]]
+part = "C10"
+to = "U2.9"
+max_mm = 3.0
+why = "MCU decoupling at VDD"
+
+[[near]]
+part = "C9"
+to = "U3.3"
+max_mm = 3.0
+why = "XC6206 input capacitor, 1 uF at VIN"
+
+[[near]]
+part = "C11"
+to = "U3.2"
+max_mm = 3.0
+why = "XC6206 output capacitor, 1 uF at VOUT"
+
+[[edge]]
+side = "left"
+parts = ["J1"]
+max_mm = 0.2
+from = "body"
+why = "USB-C mouth flush with the edge, so a plug's overmold clears the board"
+
+[[edge]]
+side = "right"
+parts = ["J2"]
+max_mm = 0.2
+from = "body"
+why = "screw terminal's wire entry at the edge"
+
+[[edge]]
+side = "bottom"
+parts = ["J3"]
+max_mm = 3.0
+why = "programming header reachable from the edge"
+
+[[edge]]
+side = "left"
+parts = ["H1", "H3"]
+max_mm = 3.5
+min_web_mm = 1.5
+why = "M2.5 mounting holes in the corners"
+
+[[edge]]
+side = "right"
+parts = ["H2", "H4"]
+max_mm = 3.5
+min_web_mm = 1.5
+why = "M2.5 mounting holes in the corners"
+
+[[zone]]
+net = "GND"
+layers = ["F.Cu", "B.Cu"]
+clearance_mm = 0.25
+min_width_mm = 0.25
+connect = "solid"
+thermal = { gap_mm = 0.3, spoke_mm = 0.5 }
+
+[[stitch]]
+net = "GND"
+pitch_mm = 4.0
+join = true
+size_mm = 0.6
+drill_mm = 0.3
+
+# The version and the hand-fitted connectors' pin names, on the bottom where the pins are soldered
+[[text]]
+name = "version"
+text = "usb-buck v{version}"
+font = "hw/fonts/Inter-ExtraBold.ttf"
+cap_mm = 1.0
+at = [3.0, -12.5]
+frame = "centre"
+layer = "B.SilkS"
+
+[[text]]
+name = "j2-out"
+text = "3V3"
+font = "hw/fonts/Inter-ExtraBold.ttf"
+cap_mm = 1.0
+at = [15.5, 1.5]
+frame = "centre"
+layer = "B.SilkS"
+
+[[text]]
+name = "j2-gnd"
+text = "GND"
+font = "hw/fonts/Inter-ExtraBold.ttf"
+cap_mm = 1.0
+at = [15.5, 6.5]
+frame = "centre"
+layer = "B.SilkS"
+
+[[text]]
+name = "j3-pins"
+text = "TX  NRST  SWIO  GND"   # read from the bottom, where the row runs the other way
+font = "hw/fonts/Inter-ExtraBold.ttf"
+cap_mm = 0.8
+at = [-13.0, -10.2]
+frame = "centre"
+layer = "B.SilkS"
+
+# Pin-1 and cathode marks outside the bodies of U1, D1 and D3: the marks in JLCPCB's footprints are under them
+[[art]]
+name = "marks"
+file = "hw/marks.json"
+frame = "centre"
+layers = ["F.SilkS"]
+
+# The ground pins of the two connectors soldered by hand, on spokes so an iron can heat them
+[[pad_override]]
+pad = "J2.2"
+zone_connection = "thermal"
+
+[[pad_override]]
+pad = "J3.1"
+zone_connection = "thermal"
+
+[bringup]
+ammeter_break = ["VBUS"]
+test_points = { TP1 = "5 V behind the fuse", TP2 = "3.3 V output", TP3 = "ground", TP4 = "regulator enable, 1.6 V when running", TP5 = "the MCU's 3.3 V" }
+
+# Route quality: starting limits, from the review of the badge carrier 0.8.1's routing. Loosen one with a reason
+# in NOTES.md, or waive a single net with [[waiver]] check = "quality".
+[quality]
+power_width_mm = 0.4
+max_detour = 2.0
+max_vias_two_pad = 2
+max_segments_per_10mm = 10.0  # NOTES.md, "Route quality": 0603 parts 1.5 mm apart, a hop between pads is 2 or 3 short segments
+max_widths = 3
+max_broadside_mm = 10.0
+max_small_pour_pieces = 10
+max_decap_loop_mm = 16.0     # U1 is an SOIC-8 with VIN and GND on opposite sides: C1 returns through two vias and the bottom pour
+max_unreferenced_mm = 2.0
+
+# J1's and J2's body outlines are drawn on the silkscreen and reach the edge the connectors sit flush with
+[[drc_allow]]
+kind = "silk_edge_clearance"
+max = 10
+why = "J1's and J2's body outlines on silkscreen run to the board edge they are flush with; JLCPCB clips silkscreen at the edge"
+
+# The parts placed by hand: connectors at their edges, the regulator with its diode, inductor and capacitors laid
+# out after the TPS54331 datasheet's Figure 8-16, the MCU and the switch. pcb place --suggest proposed the rest.
+[[place]]
+ref = "J1"
+at = [-18.9, 2.0]
+rot_deg = 270
+
+[[place]]
+ref = "J2"
+at = [20.4, 4.0]
+rot_deg = 90
+
+[[place]]
+ref = "J3"
+at = [-13.0, -12.6]
+rot_deg = 0
+
+[[place]]
+ref = "U1"
+at = [-2.0, 7.0]
+rot_deg = 270
+
+[[place]]
+ref = "C1"
+at = [-7.7, 7.2]
+rot_deg = 270
+
+[[place]]
+ref = "D3"
+at = [4.2, 8.5]
+rot_deg = 270
+
+[[place]]
+ref = "L1"
+at = [10.2, 9.5]
+rot_deg = 0
+
+[[place]]
+ref = "C4"
+at = [11.0, 4.2]
+rot_deg = 180
+
+[[place]]
+ref = "C5"
+at = [11.0, 2.2]
+rot_deg = 180
+
+[[place]]
+ref = "F1"
+at = [-12.0, 9.0]
+rot_deg = 0
+
+[[place]]
+ref = "U2"
+at = [-5.0, -7.0]
+rot_deg = 0
+
+[[place]]
+ref = "SW1"
+at = [12.0, -9.5]
+rot_deg = 0
+
+# proposed by pcb place --suggest, then corrected
+[[place]]  # near R6.1
+ref = "C2"
+at = [-7.5, 11.5]
+rot_deg = 0
+side = "top"
+
+[[place]]  # near U1.8, U1.1
+ref = "C3"
+at = [-2, 10.5]
+rot_deg = 0
+side = "top"
+
+[[place]]  # near R5.2
+ref = "C6"
+at = [3, 3.5]
+rot_deg = 0
+side = "top"
+
+[[place]]  # near U1.6
+ref = "C7"
+at = [0, 3.5]
+rot_deg = 180
+side = "top"
+
+[[place]]  # near U1.4
+ref = "C8"
+at = [-4, 3.5]
+rot_deg = 0
+side = "top"
+
+[[place]]
+ref = "C9"
+at = [3.75, -11.3]
+rot_deg = 270
+side = "top"
+
+[[place]]
+ref = "C10"
+at = [-3.37, -12.2]
+rot_deg = 180
+side = "top"
+
+[[place]]  # near D2.5
+ref = "D1"
+at = [-9, 2]
+rot_deg = 0
+side = "top"
+
+[[place]]  # near J1.A5, J1.B5, R10.1, F1.2
+ref = "D2"
+at = [-13.5, 2]
+rot_deg = 270
+side = "top"
+
+[[place]]  # near R12.2
+ref = "D4"
+at = [16, -2.5]
+rot_deg = 0
+side = "top"
+
+[[place]]  # near R13.2
+ref = "D5"
+at = [3.5, -6]
+rot_deg = 180
+side = "top"
+
+[[place]]  # near R14.2
+ref = "D6"
+at = [3.5, -3]
+rot_deg = 180
+side = "top"
+
+[[place]]  # near D2.6
+ref = "R1"
+at = [-11.5, 4.5]
+rot_deg = 0
+side = "top"
+
+[[place]]  # near R10.1
+ref = "R2"
+at = [-13, -1]
+rot_deg = 0
+side = "top"
+
+[[place]]  # below the output capacitors, so ground runs straight from D3 to C4
+ref = "R3"
+at = [7.5, 1.4]
+rot_deg = 180
+side = "top"
+
+[[place]]  # near R3.2
+ref = "R4"
+at = [6, 3]
+rot_deg = 180
+side = "top"
+
+[[place]]  # near C7.1
+ref = "R5"
+at = [1.5, 2]
+rot_deg = 0
+side = "top"
+
+[[place]]  # near U1.3, C1.1
+ref = "R6"
+at = [-7.5, 10]
+rot_deg = 0
+side = "top"
+
+[[place]]  # near R6.2
+ref = "R7"
+at = [-5, 11.5]
+rot_deg = 90
+side = "top"
+
+[[place]]
+ref = "R8"
+at = [3.0, -9.3]
+rot_deg = 0
+side = "top"
+
+[[place]]  # near U2.6, J1.A5
+ref = "R9"
+at = [-10.5, -3.5]
+rot_deg = 270
+side = "top"
+
+[[place]]  # near U2.5, J1.B5
+ref = "R10"
+at = [-13, -2.5]
+rot_deg = 0
+side = "top"
+
+[[place]]  # near U2.14, C5.1
+ref = "R11"
+at = [4, -1]
+rot_deg = 180
+side = "top"
+
+[[place]]  # near J2.1
+ref = "R12"
+at = [19.5, -2]
+rot_deg = 180
+side = "top"
+
+[[place]]  # near U2.12
+ref = "R13"
+at = [0, -6]
+rot_deg = 0
+side = "top"
+
+[[place]]  # near U2.13
+ref = "R14"
+at = [-1, -0.5]
+rot_deg = 90
+side = "top"
+
+[[place]]  # near F1.2
+ref = "TP1"
+at = [-10.5, 11.5]
+rot_deg = 0
+side = "top"
+
+[[place]]  # near L1.2
+ref = "TP2"
+at = [15.5, 10.5]
+rot_deg = 0
+side = "top"
+
+[[place]]  # near U2.11
+ref = "TP4"
+at = [0, -4]
+rot_deg = 0
+side = "top"
+
+[[place]]
+ref = "TP3"
+at = [17.0, -12.0]
+rot_deg = 0
+side = "top"
+
+[[place]]  # the MCU's regulator, its output towards the MCU's VDD pin
+ref = "U3"
+at = [0.6, -11.6]
+rot_deg = 180
+side = "top"
+
+[[place]]
+ref = "C11"
+at = [-1.4, -14.0]
+rot_deg = 0
+side = "top"
+
+[[place]]
+ref = "R15"
+at = [1.3, -0.5]
+rot_deg = 270
+side = "top"
+
+[[place]]
+ref = "TP5"
+at = [5.7, -13.6]
+rot_deg = 0
+side = "top"
+
+# The receptacle's VBUS pads are 0.3 mm wide on a 0.5 mm pitch, so each track leaves its pad at 0.3 mm for under
+# 1 mm before it widens to 0.6 mm; each of the two pins carries half the current. Not acceptable if one pin's track
+# is removed, since the other would then carry all 1.5 A through its 0.3 mm neck.
+[[waiver]]
+check = "width-current"
+item = "VBUS F.Cu"
+why = "0.3 mm only where the tracks leave J1's two 0.3 mm VBUS pads; the copper alone would put about 1.0 A through the nearer pin, and 0.3 mm carries 1.0 A"
+
+[gates.layout]
+version = "0.1.0"
+passed = "2026-11-16"
+inputs = "sha256:d8f860a90379aa5a652a624e37106d0d6f27763cf0e0a6cea573ceda1268d693"

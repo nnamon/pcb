@@ -1,0 +1,73 @@
+{
+  "fetched": "2026-11-16",
+  "part": {
+    "attributes": [
+      {
+        "attribute_name_en": "Mounting Style",
+        "attribute_value_name": "-"
+      },
+      {
+        "attribute_name_en": "Operating Temperature",
+        "attribute_value_name": "-40℃~+85℃"
+      },
+      {
+        "attribute_name_en": "Wavelength - Dominant",
+        "attribute_value_name": "584nm~594nm"
+      },
+      {
+        "attribute_name_en": "Color Temperature",
+        "attribute_value_name": "-"
+      },
+      {
+        "attribute_name_en": "Test Current",
+        "attribute_value_name": "-"
+      },
+      {
+        "attribute_name_en": "Viewing Angle",
+        "attribute_value_name": "120°"
+      },
+      {
+        "attribute_name_en": "Lamp Holder Type",
+        "attribute_value_name": "-"
+      },
+      {
+        "attribute_name_en": "Luminous Intensity",
+        "attribute_value_name": "175mcd"
+      },
+      {
+        "attribute_name_en": "Power(Watts)",
+        "attribute_value_name": "40mW"
+      },
+      {
+        "attribute_name_en": "Diode Configuration",
+        "attribute_value_name": "Discrete Diode"
+      },
+      {
+        "attribute_name_en": "Illumination Color",
+        "attribute_value_name": "Yellow"
+      },
+      {
+        "attribute_name_en": "Lens Color",
+        "attribute_value_name": "Water Clear"
+      },
+      {
+        "attribute_name_en": "Peak Wavelength",
+        "attribute_value_name": "596nm"
+      },
+      {
+        "attribute_name_en": "Voltage - Forward(Vf)",
+        "attribute_value_name": "1.8V~2.4V"
+      }
+    ],
+    "componentBrandEn": "Hubei KENTO Elec",
+    "componentCode": "C2296",
+    "componentLibraryType": "base",
+    "componentModelEn": "KT-0805Y",
+    "componentProductType": 0,
+    "componentSpecificationEn": "0805",
+    "componentTypeEn": "LED Indication - Discrete",
+    "describe": "-40℃~+85℃ 1.8V~2.4V 120° 175mcd 40mW 584nm~594nm 596nm Discrete Diode Water Clear Yellow 0805 LED Indication - Discrete ROHS",
+    "preferredComponentFlag": false,
+    "stockCount": 511361
+  }
+}

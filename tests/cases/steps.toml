@@ -91,6 +91,18 @@ run = ["tests/cases/v011_cases.py", "{pcb}", "{work}"]
 covers = ["check", "place", "symbol"]
 
 [[step]]
+id = "v012_cases"
+name = "0.12.0 cases: the body outline in the courtyard, carries, pcb edit --project, a regulator's VIN and VSENSE, what check read"
+run = ["tests/cases/v012_cases.py", "{pcb}", "{work}"]
+covers = ["check", "edit", "sync"]
+
+[[step]]
+id = "examples"
+name = "the projects under examples/ pass sync, parts, check, gate and release"
+run = ["tests/cases/examples_cases.py", "{pcb}", "{work}"]
+covers = ["examples", "check", "release"]
+
+[[step]]
 id = "route_cases"
 name = "route edge cases"
 run = ["tests/cases/route_cases.py", "{pcb}", "{jar}", "{work}"]

@@ -30,7 +30,8 @@
      "fab",
      "findings",
      "unwaived",
-     "unused_waivers"
+     "unused_waivers",
+     "read"
     ],
     "properties": {
      "fab": {
@@ -122,6 +123,53 @@
         "code",
         "message"
        ]
+      }
+     },
+     "read": {
+      "type": "object",
+      "required": [
+       "circuit",
+       "decap_loops"
+      ],
+      "additionalProperties": false,
+      "properties": {
+       "circuit": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        }
+       },
+       "decap_loops": {
+        "type": "array",
+        "items": {
+         "type": "object",
+         "required": [
+          "ic",
+          "net",
+          "pin",
+          "cap",
+          "mm"
+         ],
+         "additionalProperties": false,
+         "properties": {
+          "ic": {
+           "type": "string"
+          },
+          "net": {
+           "type": "string"
+          },
+          "pin": {
+           "type": "string"
+          },
+          "cap": {
+           "type": "string"
+          },
+          "mm": {
+           "type": "number"
+          }
+         }
+        }
+       }
       }
      }
     }

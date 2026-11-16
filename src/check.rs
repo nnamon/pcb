@@ -107,6 +107,28 @@ pub struct Report {
     /// From the read-back (`--fab`): things to look at that do not fail the check.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<crate::contract::Warning>,
+    /// What the checks that read names found to judge, whether or not it passed (0.12.0).
+    pub read: Read,
+}
+
+/// What the `circuit` rules and the decoupling-loop measure read from the netlist. They go by pin and net names,
+/// so an IC whose supply pin is named otherwise is passed over; this is where that shows.
+#[derive(Serialize, Default)]
+pub struct Read {
+    /// Each thing a circuit rule judged, as the item a finding on it carries: `decoupling U1 V5`.
+    pub circuit: Vec<String>,
+    /// Every decoupling loop measured, longest first.
+    pub decap_loops: Vec<DecapLoop>,
+}
+
+#[derive(Serialize)]
+pub struct DecapLoop {
+    pub ic: String,
+    pub net: String,
+    /// The supply pin with the longest loop to its nearest capacitor.
+    pub pin: String,
+    pub cap: String,
+    pub mm: f64,
 }
 
 /// IPC-2221 track width (mm) for a current at a 10 °C rise, outer or inner layer.
@@ -469,8 +491,10 @@ pub fn run_with(l: &Loaded, work: &Path, fab_read_back: bool) -> Result<Report> 
     }
 
     // the schematic: KiCad's ERC, and the circuit checks over the netlist (GUIDELINES checks 4 to 6)
+    let mut carries_warning: Vec<String> = vec![];
     let mut erc_warning = None;
     let mut stated_warning = None;
+    let mut read = Read::default();
     if let Some(rel) = p.project.netlist.as_ref() {
         let path = l.path.parent().unwrap_or(Path::new(".")).join(rel);
         if path.extension().and_then(|e| e.to_str()) == Some("kicad_sch") {
@@ -493,12 +517,17 @@ pub fn run_with(l: &Loaded, work: &Path, fab_read_back: bool) -> Result<Report> 
             stated_warning = Some(crate::contract::warn("stated-unmatched", format!("{} name(s) no net or part of the netlist, so the circuit checks do not read them; a net is named in full (`/sheet/NET`)", unmatched.join(", "))));
         }
         let stated = crate::circuit::Stated { volts: p.nets.iter().filter_map(|(n, r)| Some((n.clone(), r.voltage_v?))).collect(), vref: p.parts.iter().filter_map(|(code, r)| Some((code.clone(), r.vref_v?))).collect() };
-        for c in crate::circuit::run(&nl, &stated) {
+        let (faults, noted) = crate::circuit::run_noting(&nl, &stated);
+        read.circuit = noted;
+        for c in faults {
             add("circuit", c.item, 1, c.message);
         }
         // the copper of each IC's decoupling loop, against the project's limit (copper.rs)
+        let loops = crate::copper::decap_loops(&b, &crate::circuit::decoupling_pairs(&nl));
+        read.decap_loops = loops.iter().map(|lp| DecapLoop { ic: lp.ic.clone(), net: lp.net.clone(), pin: lp.pin.clone(), cap: lp.cap.clone(), mm: lp.mm }).collect();
+        read.decap_loops.sort_by(|a, c| c.mm.total_cmp(&a.mm));
         if let Some(max) = p.quality.as_ref().and_then(|q| q.max_decap_loop_mm) {
-            for lp in crate::copper::decap_loops(&b, &crate::circuit::decoupling_pairs(&nl)) {
+            for lp in loops {
                 if lp.mm > max + 1e-6 {
                     let of = if lp.on_net > 1 { format!("{} pin {}'s", lp.ic, lp.pin) } else { format!("{}'s", lp.ic) };
                     add("quality", format!("decap-loop {} {}", lp.ic, lp.net), 1, format!("{of} nearest decoupling capacitor on {} is {}, a loop of {} mm of copper from the supply pin through the capacitor and back to its ground pin (limit {max} mm); move the capacitor to the pin, or give its ground pad a via beside it", lp.net, lp.cap, lp.mm));
@@ -535,23 +564,46 @@ pub fn run_with(l: &Loaded, work: &Path, fab_read_back: bool) -> Result<Report> 
         }
     }
 
-    // width-current
+    // width-current and via-current. A net that names the parts its current flows between is judged on the copper
+    // between them (copper.rs); any other on all of it
+    let carries: std::collections::BTreeMap<String, Vec<(usize, usize)>> = p.nets.iter().filter(|(_, r)| !r.carries.is_empty()).map(|(n, r)| (n.clone(), crate::project::carrying_pads(&b, n, &r.carries))).collect();
+    // a name that is on the net by no pad would drop out of the list and leave its copper unjudged
+    for (net, r) in &p.nets {
+        if let Some(c) = r.carries.iter().find(|c| crate::project::carrying_pads(&b, net, std::slice::from_ref(*c)).is_empty()) {
+            return Err(crate::contract::refused("config", format!("nets.{net}.carries: {c} has no pad on {net}")));
+        }
+        // two entries that name one pad would leave nothing between them (review 28, 2)
+        if !r.carries.is_empty() && crate::project::carrying_pads(&b, net, &r.carries).len() < 2 {
+            return Err(crate::contract::refused("config", format!("nets.{net}.carries names one pad ({}); name the two or more pads the current flows between", r.carries.join(", "))));
+        }
+    }
     for (net, r) in &p.nets {
         let Some(a) = r.current_a else { continue };
+        let graph = crate::copper::Graph::build(&b, net);
+        // pads pcb finds no copper between (an open net, or a join it does not read, such as a track ending on the
+        // middle of an arc) leave nothing to judge: the whole net is judged then, as without carries (review 28, 1)
+        let between = carries.get(net).filter(|c| graph.joins(c));
+        if let Some(c) = between {
+            let lone: Vec<String> = graph.unjoined(c).iter().map(|(fi, pi)| format!("{}.{}", b.footprints[*fi].reference, b.footprints[*fi].pads[*pi].number)).collect();
+            if !lone.is_empty() {
+                carries_warning.push(format!("{net}: {}", lone.join(", ")));
+            }
+        }
+        let narrowest = graph.narrowest(between.map(|c| c.as_slice()));
         for layer in &b.copper_layers {
             let outer = layer == "F.Cu" || layer == "B.Cu";
             let need = ipc_width_mm(a, outer);
-            let widths = b.tracks.iter().filter(|t| &t.net == net && &t.layer == layer).map(|t| t.width).chain(b.arcs.iter().filter(|t| &t.net == net && &t.layer == layer).map(|t| t.width));
-            if let Some(w) = widths.reduce(f64::min)
+            if let Some(w) = narrowest.get(layer)
                 && w + 1e-6 < need {
-                add("width-current", format!("{net} {layer}"), 1, format!("{net} carries {a} A; its narrowest track on {layer} is {w} mm, IPC-2221 asks {need:.3} mm at a 10 °C rise"));
+                let whose = if between.is_some() { format!(" between {}", r.carries.join(", ")) } else { String::new() };
+                add("width-current", format!("{net} {layer}"), 1, format!("{net} carries {a} A; its narrowest track on {layer}{whose} is {w} mm, IPC-2221 asks {need:.3} mm at a 10 °C rise"));
             }
         }
     }
 
     // via-current: a net's pads joined only through vias that carry less than its current (copper.rs)
     let amps: std::collections::BTreeMap<String, f64> = p.nets.iter().filter_map(|(n, r)| Some((n.clone(), r.current_a?))).collect();
-    for (item, msg) in crate::copper::via_current(&b, &amps) {
+    for (item, msg) in crate::copper::via_current(&b, &amps, &carries) {
         add("via-current", item, 1, msg);
     }
 
@@ -886,6 +938,9 @@ pub fn run_with(l: &Loaded, work: &Path, fab_read_back: bool) -> Result<Report> 
     let mut warnings = vec![];
     warnings.extend(erc_warning);
     warnings.extend(stated_warning);
+    if !carries_warning.is_empty() {
+        warnings.push(crate::contract::warn("carries-unjoined", format!("pcb finds no copper between these pads and the others their net's carries names, so width-current and via-current judge nothing at them: {}. A pad drawn as a polygon, a track ending on the middle of an arc and an open net are not read", carries_warning.join("; "))));
+    }
     if p.finish.is_none() {
         warnings.push(crate::contract::warn("finish-unset", "pcb.toml has no [finish]: the board spec is not held against the assembly service (spec)".to_string()));
     } else if !fab.economic_rules_read && asm.and_then(|a| a.service.as_deref()).unwrap_or("economic") == "economic" {
@@ -931,7 +986,7 @@ pub fn run_with(l: &Loaded, work: &Path, fab_read_back: bool) -> Result<Report> 
             None => format!("{} {} matched nothing", w.check, w.item),
         })
         .collect();
-    Ok(Report { fab: p.project.fab.clone(), findings: f, unwaived, unused_waivers, warnings })
+    Ok(Report { fab: p.project.fab.clone(), findings: f, unwaived, unused_waivers, warnings, read })
 }
 
 #[cfg(test)]

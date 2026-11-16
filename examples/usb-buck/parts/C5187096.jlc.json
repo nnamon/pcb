@@ -1,0 +1,73 @@
+{
+  "fetched": "2026-11-16",
+  "part": {
+    "attributes": [
+      {
+        "attribute_name_en": "Operating Temperature",
+        "attribute_value_name": "-40℃~+85℃"
+      },
+      {
+        "attribute_name_en": "Program Memory Type",
+        "attribute_value_name": "FLASH"
+      },
+      {
+        "attribute_name_en": "DAC (Bit)",
+        "attribute_value_name": "-"
+      },
+      {
+        "attribute_name_en": "CPU Core",
+        "attribute_value_name": "RISC-V2A"
+      },
+      {
+        "attribute_name_en": "RAM Size",
+        "attribute_value_name": "2KB"
+      },
+      {
+        "attribute_name_en": "Number of I/O",
+        "attribute_value_name": "18"
+      },
+      {
+        "attribute_name_en": "Oscillator Type",
+        "attribute_value_name": "Built-in+External"
+      },
+      {
+        "attribute_name_en": "EEPROM",
+        "attribute_value_name": "-"
+      },
+      {
+        "attribute_name_en": "CPU Maximum Speed",
+        "attribute_value_name": "48MHz"
+      },
+      {
+        "attribute_name_en": "Program Storage Size",
+        "attribute_value_name": "16KB"
+      },
+      {
+        "attribute_name_en": "Voltage - Supply",
+        "attribute_value_name": "3.3V、5V"
+      },
+      {
+        "attribute_name_en": "Core Size",
+        "attribute_value_name": "32 Bit"
+      },
+      {
+        "attribute_name_en": "Features",
+        "attribute_value_name": "-"
+      },
+      {
+        "attribute_name_en": "ADC (Bit)",
+        "attribute_value_name": "10bit"
+      }
+    ],
+    "componentBrandEn": "WCH(Jiangsu Qin Heng)",
+    "componentCode": "C5187096",
+    "componentLibraryType": "expand",
+    "componentModelEn": "CH32V003F4P6",
+    "componentProductType": 0,
+    "componentSpecificationEn": "TSSOP-20-175mil",
+    "componentTypeEn": "Microcontrollers (MCU/MPU/SOC)",
+    "describe": "TSSOP-20-175mil Microcontrollers (MCU/MPU/SOC) ROHS",
+    "preferredComponentFlag": false,
+    "stockCount": 7147
+  }
+}

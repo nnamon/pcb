@@ -1,0 +1,65 @@
+{
+  "fetched": "2026-11-16",
+  "part": {
+    "attributes": [
+      {
+        "attribute_name_en": "Operating Temperature",
+        "attribute_value_name": "-55℃~+150℃"
+      },
+      {
+        "attribute_name_en": "Type",
+        "attribute_value_name": "TVS"
+      },
+      {
+        "attribute_name_en": "Junction Capacitance",
+        "attribute_value_name": "-"
+      },
+      {
+        "attribute_name_en": "Peak Pulse Power Dissipation (Ppp)",
+        "attribute_value_name": "200W@10/1000us"
+      },
+      {
+        "attribute_name_en": "Number of Channels",
+        "attribute_value_name": "Single-channel"
+      },
+      {
+        "attribute_name_en": "level of protection",
+        "attribute_value_name": "IEC 61000-4-2"
+      },
+      {
+        "attribute_name_en": "Clamping Voltage",
+        "attribute_value_name": "9.2V"
+      },
+      {
+        "attribute_name_en": "Polarity",
+        "attribute_value_name": "Unidirectional"
+      },
+      {
+        "attribute_name_en": "Peak Pulse Current (Ipp)",
+        "attribute_value_name": "21.7A@10/1000us"
+      },
+      {
+        "attribute_name_en": "Voltage - Breakdown",
+        "attribute_value_name": "7V"
+      },
+      {
+        "attribute_name_en": "Reverse Stand-Off Voltage (Vrwm)",
+        "attribute_value_name": "5V"
+      },
+      {
+        "attribute_name_en": "Reverse Leakage Current (Ir)",
+        "attribute_value_name": "400uA"
+      }
+    ],
+    "componentBrandEn": "hongjiacheng",
+    "componentCode": "C19077497",
+    "componentLibraryType": "expand",
+    "componentModelEn": "SMF5.0A",
+    "componentProductType": 0,
+    "componentSpecificationEn": "SOD-123FL",
+    "componentTypeEn": "ESD and Surge Protection (TVS/ESD)",
+    "describe": "-55℃~+150℃ 200W@10/1000us 21.7A@10/1000us 400uA 5V 7V 9.2V IEC 61000-4-2 Single-channel TVS Unidirectional SOD-123FL ESD and Surge Protection (TVS/ESD) ROHS",
+    "preferredComponentFlag": true,
+    "stockCount": 803589
+  }
+}

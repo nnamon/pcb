@@ -1,0 +1,41 @@
+{
+  "fetched": "2026-11-16",
+  "part": {
+    "attributes": [
+      {
+        "attribute_name_en": "Voltage - Forward(Vf@If)",
+        "attribute_value_name": "600mV@1A"
+      },
+      {
+        "attribute_name_en": "Non-Repetitive Peak Forward Surge Current",
+        "attribute_value_name": "9A"
+      },
+      {
+        "attribute_name_en": "Voltage - DC Reverse(Vr)",
+        "attribute_value_name": "40V"
+      },
+      {
+        "attribute_name_en": "Diode Configuration",
+        "attribute_value_name": "Standalone"
+      },
+      {
+        "attribute_name_en": "Current - Rectified",
+        "attribute_value_name": "1A"
+      },
+      {
+        "attribute_name_en": "Reverse Leakage Current (Ir)",
+        "attribute_value_name": "-"
+      }
+    ],
+    "componentBrandEn": "Jiangsu Changjing Electronics Technology Co., Ltd.",
+    "componentCode": "C8598",
+    "componentLibraryType": "base",
+    "componentModelEn": "B5819W SL",
+    "componentProductType": 0,
+    "componentSpecificationEn": "SOD-123",
+    "componentTypeEn": "Schottky Diodes",
+    "describe": "1A 40V 600mV@1A 9A Independent SOD-123 Schottky Diodes ROHS",
+    "preferredComponentFlag": false,
+    "stockCount": 754232
+  }
+}

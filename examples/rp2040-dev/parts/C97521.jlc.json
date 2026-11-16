@@ -1,0 +1,65 @@
+{
+  "fetched": "2026-11-16",
+  "part": {
+    "attributes": [
+      {
+        "attribute_name_en": "Data Retention - TDR (Year)",
+        "attribute_value_name": "20 Years"
+      },
+      {
+        "attribute_name_en": "Operating Temperature",
+        "attribute_value_name": "-40℃~+85℃"
+      },
+      {
+        "attribute_name_en": "Clock Frequency",
+        "attribute_value_name": "133MHz"
+      },
+      {
+        "attribute_name_en": "Memory Size",
+        "attribute_value_name": "128Mbit"
+      },
+      {
+        "attribute_name_en": "Page Programming Time (Tpp)",
+        "attribute_value_name": "3ms"
+      },
+      {
+        "attribute_name_en": "Voltage - Supply",
+        "attribute_value_name": "2.7V~3.6V"
+      },
+      {
+        "attribute_name_en": "Write Cycle Time (tWC)",
+        "attribute_value_name": "-"
+      },
+      {
+        "attribute_name_en": "Block Erase Time(tBE)",
+        "attribute_value_name": "120ms@(32KB)"
+      },
+      {
+        "attribute_name_en": "Features",
+        "attribute_value_name": "Power-on reset、Hardware Write Protection、Software Write Protection、Write enable latch、Absolute Write Protection"
+      },
+      {
+        "attribute_name_en": "Interface",
+        "attribute_value_name": "SPI"
+      },
+      {
+        "attribute_name_en": "Standby Supply Current",
+        "attribute_value_name": "1uA"
+      },
+      {
+        "attribute_name_en": "Program / Erase Cycles",
+        "attribute_value_name": "100,000 cycles"
+      }
+    ],
+    "componentBrandEn": "Winbond Elec",
+    "componentCode": "C97521",
+    "componentLibraryType": "base",
+    "componentModelEn": "W25Q128JVSIQ",
+    "componentProductType": 0,
+    "componentSpecificationEn": "SOIC-8-208mil",
+    "componentTypeEn": "NOR FLASH",
+    "describe": "-40℃~+85℃ 100,000 cycles 120ms@(32KB) 128Mbit 133MHz 1uA 2.7V~3.6V 20 Years 3ms Power-on reset、Hardware write protection、Software write protection、Write enable latch、Absolute write protection SPI SOIC-8-208mil NOR FLASH ROHS",
+    "preferredComponentFlag": false,
+    "stockCount": 81062
+  }
+}

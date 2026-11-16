@@ -41,6 +41,12 @@ pub struct Graph {
     /// The items each filled piece of a zone touches. A fill is a piece of copper of its own: one that only vias
     /// touch still joins them.
     fills: Vec<Vec<usize>>,
+    /// The copper as a frame for finding what lies between pads: a node per item, then one per point where track
+    /// ends meet, then one per fill. A track joins only the points at its two ends, so three tracks meeting at a
+    /// point are a star about it and a branch hangs from the trunk by that one point.
+    frame: Vec<Vec<usize>>,
+    /// Each `Item::Seg`'s layer and width, by its index.
+    segs: Vec<(String, f64)>,
 }
 
 /// Amps a via's barrel carries at a 10 °C rise (IPC-2221, outer-layer constant).
@@ -100,12 +106,15 @@ impl Graph {
             .map(|t| ((t.x0, t.y0), (t.x1, t.y1), t.layer.as_str()))
             .chain(b.arcs.iter().filter(|a| a.net == net).map(|a| (a.start, a.end, a.layer.as_str())))
             .collect();
+        let whole_w: Vec<f64> = b.tracks.iter().filter(|t| t.net == net).map(|t| t.width).chain(b.arcs.iter().filter(|a| a.net == net).map(|a| a.width)).collect();
+        let mut seg_w: Vec<f64> = vec![];
         let mut segs: Vec<((f64, f64), (f64, f64), &str)> = vec![];
         for (i, s) in whole.iter().enumerate() {
             let (dx, dy) = (s.1.0 - s.0.0, s.1.1 - s.0.1);
             let len2 = dx * dx + dy * dy;
             if len2 < 1e-12 {
                 segs.push(*s);
+                seg_w.push(whole_w[i]);
                 continue;
             }
             let along = |q: (f64, f64)| ((q.0 - s.0.0) * dx + (q.1 - s.0.1) * dy) / len2;
@@ -134,9 +143,11 @@ impl Graph {
             let mut from = s.0;
             for t in cuts {
                 segs.push((from, on(t), s.2));
+                seg_w.push(whole_w[i]);
                 from = on(t);
             }
             segs.push((from, s.1, s.2));
+            seg_w.push(whole_w[i]);
         }
         for (i, s) in segs.iter().enumerate() {
             items.push(Item::Seg(i));
@@ -148,27 +159,44 @@ impl Graph {
             weight.push(VIA_MM);
         }
         let mut adj: Vec<Vec<(usize, f64)>> = vec![vec![]; items.len()];
-        let mut join = |a: usize, c: usize, w: f64| {
+        // seg i's end e is point 2 * i + e; points that touch are one
+        let mut point: Vec<usize> = (0..2 * ns).collect();
+        fn root(p: &mut [usize], mut i: usize) -> usize {
+            while p[i] != i {
+                p[i] = p[p[i]];
+                i = p[i];
+            }
+            i
+        }
+        // (point, item) for a track end on a pad or via, (point, fill) for one in a fill
+        let mut at_item: Vec<(usize, usize)> = vec![];
+        fn join(adj: &mut [Vec<(usize, f64)>], a: usize, c: usize, w: f64) {
             if a != c {
                 adj[a].push((c, w));
                 adj[c].push((a, w));
             }
-        };
+        }
         for (i, s) in segs.iter().enumerate() {
-            for q in [s.0, s.1] {
+            for (e, q) in [s.0, s.1].into_iter().enumerate() {
                 for k in 0..np {
                     if pad_on_layer(pad(k), s.2) && in_pad(pad(k), q) {
-                        join(np + i, k, 0.0);
+                        join(&mut adj, np + i, k, 0.0);
+                        at_item.push((2 * i + e, k));
                     }
                 }
                 for (j, o) in segs.iter().enumerate() {
                     if j != i && o.2 == s.2 && point_seg_dist(q, o.0, o.1) <= 1e-3 {
-                        join(np + i, np + j, 0.0);
+                        join(&mut adj, np + i, np + j, 0.0);
+                        // the end of `o` it meets: tracks are cut where another joins, so it is at one of them
+                        let near = if (q.0 - o.0.0).hypot(q.1 - o.0.1) <= (q.0 - o.1.0).hypot(q.1 - o.1.1) { 0 } else { 1 };
+                        let (a, c) = (root(&mut point, 2 * i + e), root(&mut point, 2 * j + near));
+                        point[a] = c;
                     }
                 }
                 for (k, (_, v)) in vias.iter().enumerate() {
                     if via_on(v, s.2, &layers) && (q.0 - v.x).hypot(q.1 - v.y) <= v.size / 2.0 + 1e-3 {
-                        join(np + i, np + ns + k, 0.0);
+                        join(&mut adj, np + i, np + ns + k, 0.0);
+                        at_item.push((2 * i + e, np + ns + k));
                     }
                 }
             }
@@ -176,7 +204,46 @@ impl Graph {
         for (k, (_, v)) in vias.iter().enumerate() {
             for m in 0..np {
                 if in_pad(pad(m), (v.x, v.y)) && layers.iter().any(|l| pad_on_layer(pad(m), l) && via_on(v, l, &layers)) {
-                    join(np + ns + k, m, 0.0);
+                    join(&mut adj, np + ns + k, m, 0.0);
+                }
+            }
+        }
+        // the frame: items, then points, then fills
+        let n_items = items.len();
+        let mut frame: Vec<Vec<usize>> = vec![vec![]; n_items + 2 * ns];
+        let link = |f: &mut Vec<Vec<usize>>, a: usize, c: usize| {
+            if a != c && !f[a].contains(&c) {
+                f[a].push(c);
+                f[c].push(a);
+            }
+        };
+        // a point on a pad or via is that pad or via, so a track that starts and ends on one pad hangs from it
+        // and is on no path
+        let mut on_item: BTreeMap<usize, usize> = BTreeMap::new();
+        for (pt, item) in &at_item {
+            let r = root(&mut point, *pt);
+            match on_item.get(&r) {
+                Some(first) => link(&mut frame, *first, *item),
+                None => {
+                    on_item.insert(r, *item);
+                }
+            }
+        }
+        let node = |point: &mut [usize], end: usize| {
+            let r = root(point, end);
+            on_item.get(&r).copied().unwrap_or(n_items + r)
+        };
+        for i in 0..ns {
+            for e in 0..2 {
+                let pt = node(&mut point, 2 * i + e);
+                link(&mut frame, np + i, pt);
+            }
+        }
+        // a via on a pad
+        for (i, edges) in adj.iter().enumerate() {
+            for (j, _) in edges {
+                if !matches!(items[i], Item::Seg(_)) && !matches!(items[*j], Item::Seg(_)) {
+                    link(&mut frame, i, *j);
                 }
             }
         }
@@ -196,11 +263,15 @@ impl Graph {
                         touch.push((m, (p.x, p.y)));
                     }
                 }
+                let fill_node = frame.len();
+                frame.push(vec![]);
                 for (i, s) in segs.iter().enumerate() {
                     if s.2 == layer.as_str() {
-                        for q in [s.0, s.1] {
+                        for (e, q) in [s.0, s.1].into_iter().enumerate() {
                             if point_in_poly(q, poly) {
                                 touch.push((np + i, q));
+                                let pt = node(&mut point, 2 * i + e);
+                                link(&mut frame, fill_node, pt);
                             }
                         }
                     }
@@ -210,15 +281,156 @@ impl Graph {
                         touch.push((np + ns + k, (v.x, v.y)));
                     }
                 }
+                for t in touch.iter().filter(|t| !matches!(items[t.0], Item::Seg(_))) {
+                    link(&mut frame, fill_node, t.0);
+                }
                 for (i, a) in touch.iter().enumerate() {
                     for c in &touch[i + 1..] {
-                        join(a.0, c.0, (a.1.0 - c.1.0).hypot(a.1.1 - c.1.1));
+                        join(&mut adj, a.0, c.0, (a.1.0 - c.1.0).hypot(a.1.1 - c.1.1));
                     }
                 }
                 fills.push(touch.into_iter().map(|t| t.0).collect());
             }
         }
-        Graph { items, weight, adj, fills }
+        let segs = segs.iter().zip(&seg_w).map(|(s, w)| (s.2.to_string(), *w)).collect();
+        Graph { items, weight, adj, fills, frame, segs }
+    }
+
+    /// The copper on a path between two of `keep`'s pads, a flag per item. The frame falls into pieces that hold
+    /// together when any one node is taken out (its biconnected parts), joined at the nodes that part it. Those
+    /// pieces and nodes form a tree; what is left of it once every end that holds none of the pads is cut back is
+    /// the copper between them. A ring of copper on the way counts whole, since the current splits round it.
+    fn core(&self, keep: &BTreeSet<usize>) -> Vec<bool> {
+        let n = self.frame.len();
+        let (mut num, mut low) = (vec![usize::MAX; n], vec![0usize; n]);
+        let mut count = 0;
+        let mut blocks: Vec<Vec<usize>> = vec![];
+        let mut edges: Vec<(usize, usize)> = vec![];
+        for start in 0..n {
+            if num[start] != usize::MAX {
+                continue;
+            }
+            if self.frame[start].is_empty() {
+                blocks.push(vec![start]);
+                num[start] = count;
+                count += 1;
+                continue;
+            }
+            // (node, its parent, the next neighbour to look at)
+            let mut stack = vec![(start, usize::MAX, 0usize)];
+            num[start] = count;
+            low[start] = count;
+            count += 1;
+            while let Some(top) = stack.last_mut() {
+                let (v, parent) = (top.0, top.1);
+                if top.2 < self.frame[v].len() {
+                    let w = self.frame[v][top.2];
+                    top.2 += 1;
+                    if num[w] == usize::MAX {
+                        edges.push((v, w));
+                        num[w] = count;
+                        low[w] = count;
+                        count += 1;
+                        stack.push((w, v, 0));
+                    } else if w != parent && num[w] < num[v] {
+                        edges.push((v, w));
+                        low[v] = low[v].min(num[w]);
+                    }
+                } else {
+                    stack.pop();
+                    if parent != usize::MAX {
+                        low[parent] = low[parent].min(low[v]);
+                        if low[v] >= num[parent] {
+                            let mut block = BTreeSet::new();
+                            while let Some(e) = edges.pop() {
+                                block.insert(e.0);
+                                block.insert(e.1);
+                                if e == (parent, v) {
+                                    break;
+                                }
+                            }
+                            blocks.push(block.into_iter().collect());
+                        }
+                    }
+                }
+            }
+        }
+        let mut in_blocks = vec![0usize; n];
+        for b in &blocks {
+            for v in b {
+                in_blocks[*v] += 1;
+            }
+        }
+        // the tree: blocks first, then the nodes that are in more than one
+        let cut: Vec<usize> = (0..n).filter(|v| in_blocks[*v] > 1).collect();
+        let cut_at: BTreeMap<usize, usize> = cut.iter().enumerate().map(|(k, v)| (*v, blocks.len() + k)).collect();
+        let mut tree: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); blocks.len() + cut.len()];
+        let mut holds = vec![false; tree.len()];
+        for (k, b) in blocks.iter().enumerate() {
+            for v in b {
+                match cut_at.get(v) {
+                    Some(c) => {
+                        tree[k].insert(*c);
+                        tree[*c].insert(k);
+                        holds[*c] |= keep.contains(v);
+                    }
+                    None => holds[k] |= keep.contains(v),
+                }
+            }
+        }
+        let mut gone = vec![false; tree.len()];
+        loop {
+            let ends: Vec<usize> = (0..tree.len()).filter(|t| !gone[*t] && !holds[*t] && tree[*t].iter().filter(|o| !gone[**o]).count() <= 1).collect();
+            if ends.is_empty() {
+                break;
+            }
+            for t in ends {
+                gone[t] = true;
+            }
+        }
+        // a piece left alone with one of the pads in it joins that pad to nothing
+        let mut live = vec![false; n];
+        for (k, b) in blocks.iter().enumerate() {
+            if !gone[k] && tree[k].iter().any(|o| !gone[*o]) || b.iter().filter(|v| keep.contains(v)).count() > 1 {
+                for v in b {
+                    live[*v] = true;
+                }
+            }
+        }
+        live.truncate(self.items.len());
+        live
+    }
+
+    fn keep(&self, pads: &[(usize, usize)]) -> BTreeSet<usize> {
+        pads.iter().filter_map(|p| self.pad_index(p.0, p.1)).collect()
+    }
+
+    /// Whether the copper joins at least two of these pads: there is something between them to judge.
+    pub fn joins(&self, pads: &[(usize, usize)]) -> bool {
+        pads.len() - self.unjoined(pads).len() >= 2
+    }
+
+    /// The pads of these that lie on no path to another of them: no copper pcb reads joins them to the rest (an
+    /// open net, a pad drawn as a polygon, a track that ends on the middle of an arc).
+    pub fn unjoined(&self, pads: &[(usize, usize)]) -> Vec<(usize, usize)> {
+        let live = self.core(&self.keep(pads));
+        pads.iter().copied().filter(|p| self.pad_index(p.0, p.1).is_none_or(|i| !live[i])).collect()
+    }
+
+    /// The narrowest track on each layer; with `carries`, of the tracks on a path between two of those pads.
+    pub fn narrowest(&self, carries: Option<&[(usize, usize)]>) -> BTreeMap<String, f64> {
+        let live = carries.map(|c| self.core(&self.keep(c)));
+        let mut out: BTreeMap<String, f64> = BTreeMap::new();
+        for (i, x) in self.items.iter().enumerate() {
+            if let Item::Seg(k) = x
+                && live.as_ref().is_none_or(|l| l[i])
+            {
+                let (layer, w) = &self.segs[*k];
+                let e = out.entry(layer.clone()).or_insert(*w);
+                *e = e.min(*w);
+            }
+        }
+        out
     }
 
     fn pad_index(&self, fi: usize, pi: usize) -> Option<usize> {
@@ -283,18 +495,21 @@ impl Graph {
         (0..parent.len()).map(|i| find(&mut parent, i)).collect()
     }
 
-    fn pad_groups(&self, without: &BTreeSet<usize>) -> usize {
+    /// How many pieces the pads are in with some vias left out; with `keep`, those pads alone.
+    fn pad_groups(&self, without: &BTreeSet<usize>, keep: Option<&BTreeSet<usize>>) -> usize {
         let g = self.groups(without);
-        self.items.iter().enumerate().filter(|(_, x)| matches!(x, Item::Pad(..))).map(|(i, _)| g[i]).collect::<BTreeSet<_>>().len()
+        self.items.iter().enumerate().filter(|(i, x)| matches!(x, Item::Pad(..)) && keep.is_none_or(|k| k.contains(i))).map(|(i, _)| g[i]).collect::<BTreeSet<_>>().len()
     }
 
     /// Groups of vias that together are the only copper between some of the net's pads: vias that join the same
     /// two pieces of the copper left when every via is taken out, where taking the group out parts the pads.
-    /// Each group as the board's via indexes.
-    pub fn via_bridges(&self) -> Vec<Vec<usize>> {
+    /// Each group as the board's via indexes. With `carries`, only a group that parts those pads from each other.
+    pub fn via_bridges(&self, carries: Option<&[(usize, usize)]>) -> Vec<Vec<usize>> {
+        let keep = carries.map(|c| self.keep(c));
+        let keep = keep.as_ref();
         let vias: BTreeSet<usize> = self.items.iter().enumerate().filter(|(_, x)| matches!(x, Item::Via(_))).map(|(i, _)| i).collect();
         let bare = self.groups(&vias);
-        let whole = self.pad_groups(&BTreeSet::new());
+        let whole = self.pad_groups(&BTreeSet::new(), keep);
         let mut by_pair: BTreeMap<Vec<usize>, Vec<usize>> = BTreeMap::new();
         for v in &vias {
             let mut sides: Vec<usize> = self.adj[*v].iter().filter(|(j, _)| !vias.contains(j)).map(|(j, _)| bare[*j]).collect();
@@ -307,21 +522,23 @@ impl Graph {
         }
         by_pair
             .into_values()
-            .filter(|group| self.pad_groups(&group.iter().copied().collect()) > whole)
+            .filter(|group| self.pad_groups(&group.iter().copied().collect(), keep) > whole)
             .map(|group| group.into_iter().map(|i| match self.items[i] { Item::Via(k) => k, _ => unreachable!() }).collect())
             .collect()
     }
 }
 
 /// `via-current` findings as (item, message): see the module documentation.
-pub fn via_current(b: &Board, nets: &BTreeMap<String, f64>) -> Vec<(String, String)> {
+/// `carries` holds, for a net that names them, the pads its current flows between: a via on a branch to any other
+/// pad is then left out.
+pub fn via_current(b: &Board, nets: &BTreeMap<String, f64>, carries: &BTreeMap<String, Vec<(usize, usize)>>) -> Vec<(String, String)> {
     let mut out = vec![];
     for (net, amps) in nets {
         if !b.nets.contains(net) {
             continue;
         }
         let g = Graph::build(b, net);
-        for group in g.via_bridges() {
+        for group in g.via_bridges(carries.get(net).filter(|c| g.joins(c)).map(|c| c.as_slice())) {
             let carry: f64 = group.iter().map(|k| via_amps(b.vias[*k].drill)).sum();
             if carry + 1e-9 < *amps {
                 let first = group.iter().map(|k| &b.vias[*k]).min_by(|a, c| (a.x, a.y).partial_cmp(&(c.x, c.y)).unwrap()).unwrap();
@@ -454,7 +671,7 @@ mod tests {
         let g = Graph::build(&b, "V");
         assert!((g.path_mm((0, 0), &[(1, 0)]).unwrap() - 23.2).abs() < 1e-6);
         // the two vias are in series, each alone between the pads
-        let mut groups = g.via_bridges();
+        let mut groups = g.via_bridges(None);
         groups.sort();
         assert_eq!(groups, [vec![0], vec![1]]);
         let none = board(&[part("A", 0.0, 0.0, &[("1", 0.0, "V", "F.Cu")]), part("B", 20.0, 0.0, &[("1", 0.0, "V", "F.Cu")])].concat());
@@ -474,18 +691,99 @@ mod tests {
         let ends = [part("A", 0.0, 0.0, &[("1", 0.0, "V", "F.Cu")]), part("B", 20.0, 0.0, &[("1", 0.0, "V", "B.Cu")]), seg(0.0, 0.0, 10.0, 0.0, "F.Cu", "V"), seg(10.0, 0.0, 20.0, 0.0, "B.Cu", "V")].concat();
         let nets = BTreeMap::from([("V".to_string(), 2.0)]);
         let one = board(&format!("{ends}{}", via(10.0, 0.0, "V")));
-        let f = via_current(&one, &nets);
+        let f = via_current(&one, &nets, &BTreeMap::new());
         assert_eq!(f.len(), 1);
         assert_eq!(f[0].0, "V via 10 0");
         assert!(f[0].1.contains("1 via(s)") && f[0].1.contains("2 such vias"), "{}", f[0].1);
         // a second via beside it, joined by both tracks: together they carry 2.8 A
         let two = board(&format!("{ends}{}{}{}{}", via(10.0, 0.0, "V"), via(10.0, 1.0, "V"), seg(10.0, 0.0, 10.0, 1.0, "F.Cu", "V"), seg(10.0, 0.0, 10.0, 1.0, "B.Cu", "V")));
-        assert!(via_current(&two, &nets).is_empty(), "{:?}", via_current(&two, &nets));
+        assert!(via_current(&two, &nets, &BTreeMap::new()).is_empty(), "{:?}", via_current(&two, &nets, &BTreeMap::new()));
         // a via to a stub that reaches no pad carries nothing
         let stub = board(&format!("{}{}{}{}", part("A", 0.0, 0.0, &[("1", 0.0, "V", "F.Cu")]), part("B", 20.0, 0.0, &[("1", 0.0, "V", "F.Cu")]), seg(0.0, 0.0, 20.0, 0.0, "F.Cu", "V"), via(10.0, 0.0, "V")));
-        assert!(via_current(&stub, &nets).is_empty());
+        assert!(via_current(&stub, &nets, &BTreeMap::new()).is_empty());
         // 1 A through one via is within it
-        assert!(via_current(&one, &BTreeMap::from([("V".to_string(), 1.0)])).is_empty());
+        assert!(via_current(&one, &BTreeMap::from([("V".to_string(), 1.0)]), &BTreeMap::new()).is_empty());
+    }
+
+    #[test]
+    fn a_branch_off_the_current_path_is_not_held_to_the_current() {
+        // source: examples/usb-buck, 16 Nov 2026. A 1.5 A rail fed a 10 k sense resistor through one via and a
+        // 0.2 mm track; both were findings, though the current runs from A to B on the wide track
+        let net = [part("A", 0.0, 0.0, &[("1", 0.0, "V", "F.Cu")]), part("B", 20.0, 0.0, &[("1", 0.0, "V", "F.Cu")]), part("R", 10.0, 8.0, &[("1", 0.0, "V", "B.Cu")]),
+            seg(0.0, 0.0, 20.0, 0.0, "F.Cu", "V"), seg(10.0, 0.0, 10.0, 4.0, "F.Cu", "V"), via(10.0, 4.0, "V"), seg(10.0, 4.0, 10.0, 8.0, "B.Cu", "V")].concat();
+        let b = board(&net);
+        let nets = BTreeMap::from([("V".to_string(), 2.0)]);
+        assert_eq!(via_current(&b, &nets, &BTreeMap::new()).len(), 1);
+        let ab = BTreeMap::from([("V".to_string(), vec![(0, 0), (1, 0)])]);
+        assert!(via_current(&b, &nets, &ab).is_empty());
+        // with R among them the via is on the path again
+        let abr = BTreeMap::from([("V".to_string(), vec![(0, 0), (1, 0), (2, 0)])]);
+        assert_eq!(via_current(&b, &nets, &abr).len(), 1);
+        // widths: the branch's tracks are on no path between A and B. The board helper lays every track at 0.25
+        let g = Graph::build(&b, "V");
+        assert_eq!(g.narrowest(None).keys().cloned().collect::<Vec<_>>(), ["B.Cu", "F.Cu"]);
+        assert_eq!(g.narrowest(Some(&[(0, 0), (1, 0)])).keys().cloned().collect::<Vec<_>>(), ["F.Cu"]);
+        // the trunk's two halves are between A and B; the branch's two tracks and its via are not
+        let live = |g: &Graph, pads: &[(usize, usize)]| {
+            let l = g.core(&g.keep(pads));
+            (g.items.iter().zip(&l).filter(|(x, on)| matches!(x, Item::Seg(_)) && **on).count(), g.items.iter().zip(&l).filter(|(x, on)| matches!(x, Item::Via(_)) && **on).count())
+        };
+        assert_eq!(live(&g, &[(0, 0), (1, 0)]), (2, 0));
+        assert_eq!(live(&g, &[(0, 0), (1, 0), (2, 0)]), (4, 1));
+        // a ring on the way counts whole: a second track from A to B
+        let ring = board(&format!("{net}{}{}{}", seg(0.0, 0.0, 0.0, -3.0, "F.Cu", "V"), seg(0.0, -3.0, 20.0, -3.0, "F.Cu", "V"), seg(20.0, -3.0, 20.0, 0.0, "F.Cu", "V")));
+        let gr = Graph::build(&ring, "V");
+        assert_eq!(live(&gr, &[(0, 0), (1, 0)]), (5, 0));
+        // a track that starts and ends on one pad is on no path (the board helper's pads are 1 mm square)
+        let sliver = board(&format!("{net}{}", seg(20.0, 0.0, 20.3, 0.3, "F.Cu", "V")));
+        assert_eq!(live(&Graph::build(&sliver, "V"), &[(0, 0), (1, 0)]), (2, 0));
+        // a branch that ends in a fill no carrying pad touches is cut back too
+        let zone = "(zone (net \"V\") (layer \"B.Cu\") (polygon (pts (xy 5 2) (xy 15 2) (xy 15 12) (xy 5 12))) (filled_polygon (layer \"B.Cu\") (pts (xy 5 2) (xy 15 2) (xy 15 12) (xy 5 12))))";
+        let filled = board(&format!("{net}{zone}"));
+        assert!(via_current(&filled, &nets, &ab).is_empty());
+        assert_eq!(Graph::build(&filled, "V").narrowest(Some(&[(0, 0), (1, 0)])).keys().cloned().collect::<Vec<_>>(), ["F.Cu"]);
+        assert_eq!(live(&Graph::build(&filled, "V"), &[(0, 0), (1, 0)]), (2, 0));
+    }
+
+    // review 28, 5: the frame's fills and a via on a pad could each be left out with every test passing
+    #[test]
+    fn the_copper_between_pads_runs_through_fills_and_vias_on_pads() {
+        let live = |g: &Graph, pads: &[(usize, usize)]| {
+            let l = g.core(&g.keep(pads));
+            (g.items.iter().zip(&l).filter(|(x, on)| matches!(x, Item::Seg(_)) && **on).count(), g.items.iter().zip(&l).filter(|(x, on)| matches!(x, Item::Via(_)) && **on).count())
+        };
+        let zone = |x0: f64, x1: f64| format!("(zone (net \"V\") (layer \"F.Cu\") (polygon (pts (xy {x0} -3) (xy {x1} -3) (xy {x1} 3) (xy {x0} 3))) (filled_polygon (layer \"F.Cu\") (pts (xy {x0} -3) (xy {x1} -3) (xy {x1} 3) (xy {x0} 3))))");
+        // A in one fill, B in another, a track from inside the first to inside the second: the neck between them
+        let neck = board(&[part("A", 0.0, 0.0, &[("1", 0.0, "V", "F.Cu")]), part("B", 20.0, 0.0, &[("1", 0.0, "V", "F.Cu")]), zone(-2.0, 4.0), zone(16.0, 22.0), seg(3.0, 1.0, 17.0, 1.0, "F.Cu", "V")].concat());
+        let g = Graph::build(&neck, "V");
+        assert!(g.joins(&[(0, 0), (1, 0)]));
+        assert_eq!(live(&g, &[(0, 0), (1, 0)]), (1, 0));
+        assert_eq!(g.narrowest(Some(&[(0, 0), (1, 0)])).get("F.Cu"), Some(&0.3));
+        // a via on each pad and a track on the back between them: both vias carry the current
+        let on_pad = board(&[part("A", 0.0, 0.0, &[("1", 0.0, "V", "F.Cu")]), part("B", 20.0, 0.0, &[("1", 0.0, "V", "F.Cu")]), via(0.0, 0.0, "V"), via(20.0, 0.0, "V"), seg(0.0, 0.0, 20.0, 0.0, "B.Cu", "V")].concat());
+        let g = Graph::build(&on_pad, "V");
+        assert!(g.joins(&[(0, 0), (1, 0)]));
+        assert_eq!(live(&g, &[(0, 0), (1, 0)]), (1, 2));
+        let mut groups = g.via_bridges(Some(&[(0, 0), (1, 0)]));
+        groups.sort();
+        assert_eq!(groups, [vec![0], vec![1]]);
+    }
+
+    // review 28, 1: pads the graph does not join left nothing to judge, and both checks passed
+    #[test]
+    fn pads_no_copper_joins_are_judged_as_without_carries() {
+        let net = [part("A", 0.0, 0.0, &[("1", 0.0, "V", "F.Cu")]), part("B", 20.0, 0.0, &[("1", 0.0, "V", "B.Cu")]), part("X", 40.0, 0.0, &[("1", 0.0, "V", "F.Cu")]),
+            seg(0.0, 0.0, 10.0, 0.0, "F.Cu", "V"), via(10.0, 0.0, "V"), seg(10.0, 0.0, 20.0, 0.0, "B.Cu", "V")].concat();
+        let b = board(&net);
+        let g = Graph::build(&b, "V");
+        assert!(g.joins(&[(0, 0), (1, 0)]) && !g.joins(&[(0, 0), (2, 0)]) && !g.joins(&[(0, 0)]));
+        // of three, the two that are joined are judged and the third is named
+        assert!(g.joins(&[(0, 0), (1, 0), (2, 0)]));
+        assert_eq!(g.unjoined(&[(0, 0), (1, 0), (2, 0)]), [(2, 0)]);
+        let nets = BTreeMap::from([("V".to_string(), 2.0)]);
+        // A and X: no copper reaches X, so the via between A and B is judged as it is with no carries
+        assert_eq!(via_current(&b, &nets, &BTreeMap::from([("V".to_string(), vec![(0, 0), (2, 0)])])).len(), 1);
+        assert_eq!(via_current(&b, &nets, &BTreeMap::new()).len(), 1);
     }
 
     #[test]
@@ -508,7 +806,7 @@ mod tests {
     fn a_fill_only_vias_touch_still_carries_the_current() {
         let zone = "(zone (net \"V\") (layer \"B.Cu\") (polygon (pts (xy 0 -5) (xy 30 -5) (xy 30 5) (xy 0 5))) (filled_polygon (layer \"B.Cu\") (pts (xy 0 -5) (xy 30 -5) (xy 30 5) (xy 0 5))))";
         let b = board(&[part("A", 2.0, 0.0, &[("1", 0.0, "V", "F.Cu")]), part("B", 28.0, 0.0, &[("1", 0.0, "V", "F.Cu")]), seg(2.0, 0.0, 6.0, 0.0, "F.Cu", "V"), via(6.0, 0.0, "V"), via(24.0, 0.0, "V"), seg(24.0, 0.0, 28.0, 0.0, "F.Cu", "V"), zone.to_string()].concat());
-        let f = via_current(&b, &BTreeMap::from([("V".to_string(), 5.0)]));
+        let f = via_current(&b, &BTreeMap::from([("V".to_string(), 5.0)]), &BTreeMap::new());
         assert_eq!(f.iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), ["V via 24 0", "V via 6 0"]);
     }
 
@@ -520,8 +818,8 @@ mod tests {
         // 9 mm on the front, the via, 11 mm on the back
         assert!((g.path_mm((0, 0), &[(1, 0)]).unwrap() - (9.0 + 1.6 + 11.0)).abs() < 1e-6, "{:?}", g.path_mm((0, 0), &[(1, 0)]));
         // the two vias join the same two tracks: together 2.8 A
-        assert!(via_current(&b, &BTreeMap::from([("V".to_string(), 2.5)])).is_empty());
-        assert_eq!(via_current(&b, &BTreeMap::from([("V".to_string(), 3.0)])).len(), 1);
+        assert!(via_current(&b, &BTreeMap::from([("V".to_string(), 2.5)]), &BTreeMap::new()).is_empty());
+        assert_eq!(via_current(&b, &BTreeMap::from([("V".to_string(), 3.0)]), &BTreeMap::new()).len(), 1);
         // two stubs 2 mm apart on a 40 mm trunk are 2 mm of trunk apart, not 40
         let t = board(&[part("C", 10.0, 3.0, &[("1", 0.0, "V", "F.Cu")]), part("U", 12.0, 3.0, &[("1", 0.0, "V", "F.Cu")]), seg(0.0, 0.0, 40.0, 0.0, "F.Cu", "V"), seg(10.0, 0.0, 10.0, 3.0, "F.Cu", "V"), seg(12.0, 0.0, 12.0, 3.0, "F.Cu", "V")].concat());
         assert!((Graph::build(&t, "V").path_mm((0, 0), &[(1, 0)]).unwrap() - 8.0).abs() < 1e-6);
@@ -532,7 +830,7 @@ mod tests {
     fn a_through_hole_pad_in_parallel_clears_the_via() {
         let tht = "(footprint \"x\" (layer \"F.Cu\") (at 10 2) (property \"Reference\" \"J\") (pad \"1\" thru_hole circle (at 0 0) (size 1.6 1.6) (drill 1) (layers \"*.Cu\") (net \"V\")))";
         let b = board(&[part("A", 0.0, 0.0, &[("1", 0.0, "V", "F.Cu")]), part("B", 20.0, 0.0, &[("1", 0.0, "V", "B.Cu")]), seg(0.0, 0.0, 10.0, 0.0, "F.Cu", "V"), seg(10.0, 0.0, 20.0, 0.0, "B.Cu", "V"), via(10.0, 0.0, "V"), seg(10.0, 0.0, 10.0, 2.0, "F.Cu", "V"), seg(10.0, 0.0, 10.0, 2.0, "B.Cu", "V"), tht.to_string()].concat());
-        assert!(via_current(&b, &BTreeMap::from([("V".to_string(), 5.0)])).is_empty());
+        assert!(via_current(&b, &BTreeMap::from([("V".to_string(), 5.0)]), &BTreeMap::new()).is_empty());
     }
     // 0.11.0: a four-layer stack. A via's barrel reaches the layers between its two ends and no others
     #[test]

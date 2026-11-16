@@ -1,0 +1,198 @@
+{
+ "ops": [
+  {
+   "op": "add_track",
+   "net": "GND",
+   "layer": "F.Cu",
+   "width": 0.6,
+   "points": [
+    [
+     44.705,
+     27.365
+    ],
+    [
+     43.2,
+     27.365
+    ]
+   ],
+   "free_end": true
+  },
+  {
+   "op": "add_via",
+   "net": "GND",
+   "at": [
+    43.2,
+    27.365
+   ],
+   "size": 0.6,
+   "drill": 0.3,
+   "free": true
+  },
+  {
+   "op": "add_track",
+   "net": "GND",
+   "layer": "F.Cu",
+   "width": 0.6,
+   "points": [
+    [
+     43.2,
+     27.365
+    ],
+    [
+     42.0,
+     27.365
+    ],
+    [
+     42.0,
+     28.6
+    ]
+   ],
+   "free_end": true
+  },
+  {
+   "op": "add_via",
+   "net": "GND",
+   "at": [
+    42.0,
+    28.6
+   ],
+   "size": 0.6,
+   "drill": 0.3,
+   "free": true
+  },
+  {
+   "op": "add_track",
+   "net": "GND",
+   "layer": "F.Cu",
+   "width": 0.6,
+   "points": [
+    [
+     36.3,
+     28.8
+    ],
+    [
+     37.5,
+     28.9
+    ]
+   ],
+   "free_end": true
+  },
+  {
+   "op": "add_via",
+   "net": "GND",
+   "at": [
+    37.5,
+    28.9
+   ],
+   "size": 0.6,
+   "drill": 0.3,
+   "free": true
+  },
+  {
+   "op": "add_track",
+   "net": "GND",
+   "layer": "F.Cu",
+   "width": 0.6,
+   "points": [
+    [
+     36.3,
+     28.8
+    ],
+    [
+     36.3,
+     30.4
+    ]
+   ],
+   "free_end": true
+  },
+  {
+   "op": "add_via",
+   "net": "GND",
+   "at": [
+    36.3,
+    30.4
+   ],
+   "size": 0.6,
+   "drill": 0.3,
+   "free": true
+  },
+  {
+   "op": "add_via",
+   "net": "GND",
+   "at": [
+    49.85,
+    29.65
+   ],
+   "size": 0.6,
+   "drill": 0.3,
+   "free": true
+  },
+  {
+   "op": "add_via",
+   "net": "GND",
+   "at": [
+    51.0,
+    29.97
+   ],
+   "size": 0.6,
+   "drill": 0.3,
+   "free": true
+  },
+  {
+   "op": "add_track",
+   "net": "GND",
+   "layer": "F.Cu",
+   "width": 0.6,
+   "points": [
+    [
+     54.0,
+     31.8
+    ],
+    [
+     52.6,
+     31.8
+    ]
+   ],
+   "free_end": true
+  },
+  {
+   "op": "add_via",
+   "net": "GND",
+   "at": [
+    52.6,
+    31.8
+   ],
+   "size": 0.6,
+   "drill": 0.3,
+   "free": true
+  },
+  {
+   "op": "add_track",
+   "net": "GND",
+   "layer": "F.Cu",
+   "width": 0.3,
+   "points": [
+    [
+     29.351,
+     33.0
+    ],
+    [
+     30.5,
+     33.0
+    ]
+   ],
+   "free_end": true
+  },
+  {
+   "op": "add_via",
+   "net": "GND",
+   "at": [
+    30.5,
+    33.0
+   ],
+   "size": 0.6,
+   "drill": 0.3,
+   "free": true
+  }
+ ]
+}

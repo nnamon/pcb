@@ -405,6 +405,28 @@ pub struct NetRule {
     /// The rail's voltage (0.9.0), where its name gives none or another (`V5` held at 3.91 V): the `led-current`
     /// and `feedback` circuit checks read it.
     pub voltage_v: Option<f64>,
+    /// The parts the net's current flows between (0.12.0), as REF or REF.PAD: `width-current` and `via-current`
+    /// then judge only the copper on a path between two of them. Without it every branch is held to `current_a`,
+    /// a sense resistor's included.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub carries: Vec<String>,
+}
+
+/// The pads `[nets.<NET>] carries` names, as (footprint, pad) indexes into the board: a REF's pads on the net, or
+/// the one pad of REF.PAD. Entries that name nothing on the net are left out (`check_against` warns of them).
+pub fn carrying_pads(b: &Board, net: &str, carries: &[String]) -> Vec<(usize, usize)> {
+    let mut out = vec![];
+    for c in carries {
+        let (r, n) = c.split_once('.').map(|(r, n)| (r, Some(n))).unwrap_or((c, None));
+        for (fi, f) in b.footprints.iter().enumerate().filter(|(_, f)| f.reference == r) {
+            for (pi, p) in f.pads.iter().enumerate() {
+                if p.net == net && n.is_none_or(|n| p.number == n) && !out.contains(&(fi, pi)) {
+                    out.push((fi, pi));
+                }
+            }
+        }
+    }
+    out
 }
 
 /// A part that must sit close to a pin: `pcb check` measures from the pin's pad to the part's nearest pad on the same
@@ -670,6 +692,12 @@ pub fn check(p: &Project) -> Vec<String> {
         }
     }
     for (n, r) in &p.nets {
+        if !r.carries.is_empty() && r.current_a.is_none() {
+            e.push(format!("nets.{n}.carries: needs current_a, the current those parts carry"));
+        }
+        if r.carries.len() == 1 {
+            e.push(format!("nets.{n}.carries: name the two or more parts the current flows between"));
+        }
         for (k, v) in [("current_a", r.current_a), ("width_mm", r.width_mm), ("fill_grow_mm", r.fill_grow_mm), ("voltage_v", r.voltage_v)] {
             if let Some(v) = v
                 && !(v > 0.0 && v.is_finite()) {
@@ -968,6 +996,13 @@ pub fn check_against(p: &Project, b: &Board) -> Vec<Warning> {
         if let Layers::List(ls) = &k.layers {
             for l in ls.iter().filter(|l| !has_layer(l)) {
                 add(format!("keepout {:?}: no copper layer {l}", k.name));
+            }
+        }
+    }
+    for (n, r) in &p.nets {
+        for c in &r.carries {
+            if carrying_pads(b, n, std::slice::from_ref(c)).is_empty() {
+                add(format!("nets.{n}.carries: {c} has no pad on {n}"));
             }
         }
     }

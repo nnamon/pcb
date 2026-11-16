@@ -1,0 +1,45 @@
+{
+  "fetched": "2026-11-16",
+  "part": {
+    "attributes": [
+      {
+        "attribute_name_en": "Load Capacitance",
+        "attribute_value_name": "10pF"
+      },
+      {
+        "attribute_name_en": "Operating Temperature",
+        "attribute_value_name": "-40℃~+85℃"
+      },
+      {
+        "attribute_name_en": "Type",
+        "attribute_value_name": "SMD crystal oscillator"
+      },
+      {
+        "attribute_name_en": "Normal temperature Frequency Tolerance",
+        "attribute_value_name": "±30ppm"
+      },
+      {
+        "attribute_name_en": "Equivalent Series Resistance(ESR)",
+        "attribute_value_name": "50Ω"
+      },
+      {
+        "attribute_name_en": "Frequency Stability",
+        "attribute_value_name": "±30ppm"
+      },
+      {
+        "attribute_name_en": "Frequency",
+        "attribute_value_name": "12MHz"
+      }
+    ],
+    "componentBrandEn": "Abracon LLC",
+    "componentCode": "C20625731",
+    "componentLibraryType": "expand",
+    "componentModelEn": "ABM8-272-T3",
+    "componentProductType": 0,
+    "componentSpecificationEn": "SMD3225-4P",
+    "componentTypeEn": "Crystals",
+    "describe": "-40℃~+85℃ 10pF 12MHz 50Ω SMD crystal oscillator ±30ppm ±30ppm SMD3225-4P Crystals ROHS",
+    "preferredComponentFlag": false,
+    "stockCount": 222
+  }
+}

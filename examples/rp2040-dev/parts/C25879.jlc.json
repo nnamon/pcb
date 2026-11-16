@@ -1,0 +1,45 @@
+{
+  "fetched": "2026-11-16",
+  "part": {
+    "attributes": [
+      {
+        "attribute_name_en": "Resistance",
+        "attribute_value_name": "2.2kΩ"
+      },
+      {
+        "attribute_name_en": "Operating Temperature",
+        "attribute_value_name": "-55℃~+155℃"
+      },
+      {
+        "attribute_name_en": "Power(Watts)",
+        "attribute_value_name": "62.5mW"
+      },
+      {
+        "attribute_name_en": "Type",
+        "attribute_value_name": "Thick Film Resistor"
+      },
+      {
+        "attribute_name_en": "Voltage-Supply(Max)",
+        "attribute_value_name": "50V"
+      },
+      {
+        "attribute_name_en": "Tolerance",
+        "attribute_value_name": "±1%"
+      },
+      {
+        "attribute_name_en": "Temperature Coefficient",
+        "attribute_value_name": "±100ppm/℃"
+      }
+    ],
+    "componentBrandEn": "UNI-ROYAL(Uniroyal Elec)",
+    "componentCode": "C25879",
+    "componentLibraryType": "base",
+    "componentModelEn": "0402WGF2201TCE",
+    "componentProductType": 0,
+    "componentSpecificationEn": "0402",
+    "componentTypeEn": "Chip Resistor - Surface Mount",
+    "describe": "-55℃~+155℃ 2.2kΩ 50V 62.5mW Thick Film Resistor ±1% ±100ppm/℃ 0402 Chip Resistor - Surface Mount ROHS",
+    "preferredComponentFlag": false,
+    "stockCount": 3041234
+  }
+}

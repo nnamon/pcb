@@ -1,0 +1,81 @@
+{
+  "fetched": "2026-11-16",
+  "part": {
+    "attributes": [
+      {
+        "attribute_name_en": "Operating Temperature",
+        "attribute_value_name": "-30℃~+80℃"
+      },
+      {
+        "attribute_name_en": "Contact Current",
+        "attribute_value_name": "50mA"
+      },
+      {
+        "attribute_name_en": "Termination Style",
+        "attribute_value_name": "SMD(SMT) Tab"
+      },
+      {
+        "attribute_name_en": "Voltage Rating",
+        "attribute_value_name": "12V"
+      },
+      {
+        "attribute_name_en": "Actuator Style",
+        "attribute_value_name": "Round Button"
+      },
+      {
+        "attribute_name_en": "with Bracket",
+        "attribute_value_name": "Without Bracket"
+      },
+      {
+        "attribute_name_en": "Switch Height",
+        "attribute_value_name": "2mm"
+      },
+      {
+        "attribute_name_en": "Circuit",
+        "attribute_value_name": "SPST"
+      },
+      {
+        "attribute_name_en": "Mounting Type",
+        "attribute_value_name": "Surface Mount,Vertical"
+      },
+      {
+        "attribute_name_en": "Actuator/Cap Color",
+        "attribute_value_name": "Black"
+      },
+      {
+        "attribute_name_en": "Operating Force",
+        "attribute_value_name": "1.6N"
+      },
+      {
+        "attribute_name_en": "IP Rating",
+        "attribute_value_name": "-"
+      },
+      {
+        "attribute_name_en": "Length",
+        "attribute_value_name": "3.9mm"
+      },
+      {
+        "attribute_name_en": "Life",
+        "attribute_value_name": "100,000 cycles"
+      },
+      {
+        "attribute_name_en": "With Lamp",
+        "attribute_value_name": "-"
+      },
+      {
+        "attribute_name_en": "Width",
+        "attribute_value_name": "3mm"
+      }
+    ],
+    "componentBrandEn": "XUNPU",
+    "componentCode": "C720477",
+    "componentLibraryType": "base",
+    "componentModelEn": "TS-1088-AR02016",
+    "componentProductType": 0,
+    "componentSpecificationEn": "SMD,4x3mm",
+    "componentTypeEn": "Tactile Switches",
+    "describe": "-30℃~+80℃ 1.6N 100,000 cycles 12V 2mm 3.9mm 3mm 50mA Black Round Button SMD(SMT) Tab SPST Surface Mount,Vertical Without Bracket SMD,4x3mm Tactile Switches ROHS",
+    "preferredComponentFlag": false,
+    "stockCount": 894665
+  }
+}

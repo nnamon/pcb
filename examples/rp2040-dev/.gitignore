@@ -1,0 +1,22 @@
+# pcb: scratch folders and the side files of a rejected gate write
+pcb_work/
+*.rejected.kicad_pcb
+*.rejected.kicad_pro
+*.rejected.kicad_prl
+*.rejected.kicad_dru
+
+# KiCad
+*.kicad_prl
+*-backups/
+fp-info-cache
+*.lck
+
+# tools
+__pycache__/
+*.pyc
+.venv/
+node_modules/
+.DS_Store
+
+# the package zip is built at release and attached to the GitHub release
+/*.zip

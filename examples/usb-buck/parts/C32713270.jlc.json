@@ -1,0 +1,85 @@
+{
+  "fetched": "2026-11-16",
+  "part": {
+    "attributes": [
+      {
+        "attribute_name_en": "Operating Temperature",
+        "attribute_value_name": "-40℃~+105℃"
+      },
+      {
+        "attribute_name_en": "Number of Rows",
+        "attribute_value_name": "1"
+      },
+      {
+        "attribute_name_en": "Voltage Rating (Max)",
+        "attribute_value_name": "1kV"
+      },
+      {
+        "attribute_name_en": "Insulation Height",
+        "attribute_value_name": "2.5mm"
+      },
+      {
+        "attribute_name_en": "Length of End Connection Pin",
+        "attribute_value_name": "3mm"
+      },
+      {
+        "attribute_name_en": "Color",
+        "attribute_value_name": "Black"
+      },
+      {
+        "attribute_name_en": "Current Rating",
+        "attribute_value_name": "3A"
+      },
+      {
+        "attribute_name_en": "Row Spacing",
+        "attribute_value_name": "-"
+      },
+      {
+        "attribute_name_en": "Mounting Type",
+        "attribute_value_name": "Through Hole"
+      },
+      {
+        "attribute_name_en": "Contact Plating",
+        "attribute_value_name": "Gold"
+      },
+      {
+        "attribute_name_en": "Number of Pins",
+        "attribute_value_name": "4P"
+      },
+      {
+        "attribute_name_en": "Pitch",
+        "attribute_value_name": "2.54mm"
+      },
+      {
+        "attribute_name_en": "Contact Material",
+        "attribute_value_name": "Brass"
+      },
+      {
+        "attribute_name_en": "Supplementary Features",
+        "attribute_value_name": "-"
+      },
+      {
+        "attribute_name_en": "Pin Structure",
+        "attribute_value_name": "1x4P"
+      },
+      {
+        "attribute_name_en": "Length of Mating Pin",
+        "attribute_value_name": "6mm"
+      },
+      {
+        "attribute_name_en": "Circluar Pins/Square Pins",
+        "attribute_value_name": "Square pin"
+      }
+    ],
+    "componentBrandEn": "hanxia",
+    "componentCode": "C32713270",
+    "componentLibraryType": "expand",
+    "componentModelEn": "HX PZ2.54-1x4P ZZ",
+    "componentProductType": 0,
+    "componentSpecificationEn": "Plugin,P=2.54mm",
+    "componentTypeEn": "Pin Headers",
+    "describe": "-40℃~+105℃ 1 1kV 1x4P 2.54mm 2.5mm 3A 3mm 4P 6mm Black Brass Gold Square pin Through Hole Plugin,P=2.54mm Pin Headers ROHS",
+    "preferredComponentFlag": false,
+    "stockCount": 114347
+  }
+}

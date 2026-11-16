@@ -1,0 +1,31 @@
+{
+ "ops": [
+  {
+   "op": "silk_clear",
+   "pads": 0.15,
+   "edge": 0.2,
+   "refs": [
+    "J1",
+    "J2"
+   ]
+  },
+  {
+   "op": "silk_clear",
+   "pads": 0.15,
+   "edge": 0.2,
+   "refs": [
+    "Y1",
+    "C15",
+    "C18",
+    "R5"
+   ]
+  },
+  {
+   "op": "silk_widen",
+   "min": 0.15,
+   "refs": [
+    "F1"
+   ]
+  }
+ ]
+}

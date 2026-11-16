@@ -366,7 +366,9 @@ fn on_copper_except(b: &Board, net: &str, p: (f64, f64), layer: Option<&str>, sk
 }
 
 /// Apply `ops` to the board at `board_path` and write the result through the gate.
-pub fn run(board_path: &str, ops: &[Op], out_path: &str, work: &Path) -> Result<Report> {
+/// `allow` is what the gate lets grow: with `--project`, vias and tracks left hanging on a net the project gives a
+/// zone, which the next `pcb zone` joins.
+pub fn run(board_path: &str, ops: &[Op], out_path: &str, work: &Path, allow: &[crate::project::DrcAllow]) -> Result<Report> {
     crate::gate::check_work(work)?;
     crate::gate::make_work(work)?;
     crate::gate::check_out(out_path)?;
@@ -377,7 +379,7 @@ pub fn run(board_path: &str, ops: &[Op], out_path: &str, work: &Path) -> Result<
     let b = Board::load(board_path)?;
     let (candidate, lines) = apply(&b, ops)?;
     let gate = Gate::begin(work, board_path)?;
-    let g = gate.finish(&candidate, out_path, !b.zones.is_empty())?;
+    let g = gate.finish_allowing(&candidate, out_path, !b.zones.is_empty(), allow)?;
     Ok(Report { ops: lines, fixed: g.fixed, regressions: g.regressions, drc_total_before: g.total_before, drc_total_after: g.total_after, written: g.written })
 }
 

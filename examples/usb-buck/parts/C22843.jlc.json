@@ -1,0 +1,45 @@
+{
+  "fetched": "2026-11-16",
+  "part": {
+    "attributes": [
+      {
+        "attribute_name_en": "Resistance",
+        "attribute_value_name": "1.5kΩ"
+      },
+      {
+        "attribute_name_en": "Operating Temperature",
+        "attribute_value_name": "-55℃~+155℃"
+      },
+      {
+        "attribute_name_en": "Power(Watts)",
+        "attribute_value_name": "100mW"
+      },
+      {
+        "attribute_name_en": "Type",
+        "attribute_value_name": "Thick Film Resistor"
+      },
+      {
+        "attribute_name_en": "Voltage-Supply(Max)",
+        "attribute_value_name": "75V"
+      },
+      {
+        "attribute_name_en": "Tolerance",
+        "attribute_value_name": "±1%"
+      },
+      {
+        "attribute_name_en": "Temperature Coefficient",
+        "attribute_value_name": "±100ppm/℃"
+      }
+    ],
+    "componentBrandEn": "UNI-ROYAL(Uniroyal Elec)",
+    "componentCode": "C22843",
+    "componentLibraryType": "base",
+    "componentModelEn": "0603WAF1501T5E",
+    "componentProductType": 0,
+    "componentSpecificationEn": "0603",
+    "componentTypeEn": "Chip Resistor - Surface Mount",
+    "describe": "-55℃~+155℃ 1.5kΩ 100mW 75V Thick Film Resistor ±1% ±100ppm/℃ 0603 Chip Resistor - Surface Mount ROHS",
+    "preferredComponentFlag": false,
+    "stockCount": 2880506
+  }
+}

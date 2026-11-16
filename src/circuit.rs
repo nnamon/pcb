@@ -144,10 +144,19 @@ fn pin_words(function: &str) -> Vec<String> {
     tokens(function).into_iter().filter(|t| !t.chars().all(|c| c.is_ascii_digit())).map(|t| t.trim_end_matches(|c: char| c.is_ascii_digit()).to_string()).collect()
 }
 
-/// A supply pin by its name, for netlists that give no pin type. `VIN` is left out: `VIN+` and `VINP` are an
-/// amplifier's inputs.
+/// A supply pin by its name, for netlists that give no pin type. `VIN`, `PVIN` and `AVIN` are a regulator's
+/// input (0.12.0: `pcb symbol` types every pin passive, so a TPS54331's VIN was read as no supply and neither its
+/// capacitor nor its loop was judged). `VIN+`, `VIN-`, `VINP` and `VINN` are an amplifier's inputs and stay out.
 fn supply_pin(function: &str) -> bool {
-    tokens(function).iter().any(|t| ["VCC", "VDD", "AVDD", "DVDD", "VDDA", "VDDIO", "VBAT", "IOVDD", "VCCIO"].iter().any(|k| t.starts_with(k)))
+    let up = function.to_ascii_uppercase();
+    let t = tokens(function);
+    // an amplifier's or a sense input, however it is written: a sign after VIN and its channel digit (`VIN+`,
+    // `VIN1-`, `VIN(+)`, a Unicode minus), or a word after it that says so (`VIN_P`, `VIN_N`, `VIN_SNS`); a pin
+    // number after it (`VIN_2`) is no such word (review 28, 3)
+    let signed = up.find("VIN").is_some_and(|i| up[i + 3..].trim_start_matches(|c: char| c.is_ascii_digit()).starts_with(['+', '-', '(', '\u{2212}', '\u{2013}']));
+    let sense = t.iter().any(|x| matches!(x.as_str(), "P" | "N" | "SNS" | "SENSE" | "POS" | "NEG"));
+    let input = |x: &str| ["VIN", "PVIN", "AVIN"].iter().any(|k| x.strip_prefix(k).is_some_and(|rest| rest.chars().all(|c| c.is_ascii_digit()))) && !signed && !sense;
+    t.iter().any(|x| ["VCC", "VDD", "AVDD", "DVDD", "VDDA", "VDDIO", "VBAT", "IOVDD", "VCCIO"].iter().any(|k| x.starts_with(k)) || input(x))
 }
 
 /// Ohms from a resistor's value: `5.1k`, `5k1`, `5.1 kΩ`, `5100`, `4R7`, `0R`.
@@ -231,7 +240,17 @@ pub fn decoupling_pairs(n: &Netlist) -> Vec<Decap> {
     out
 }
 
+#[cfg(test)]
 pub fn run(n: &Netlist, stated: &Stated) -> Vec<Fault> {
+    run_noting(n, stated).0
+}
+
+/// The findings, and what each rule found to judge, as the item a finding on it would carry (`decoupling U1 V5`,
+/// `feedback U1 VSENSE`). A rule reads names, so a part named otherwise is passed over in silence; this list is
+/// how `pcb check` shows what was read (0.12.0: a TPS54331's `VSENSE` and `VIN` were not, and nothing said so).
+pub fn run_noting(n: &Netlist, stated: &Stated) -> (Vec<Fault>, Vec<String>) {
+    let read = std::cell::RefCell::new(Vec::<String>::new());
+    let note = |s: String| read.borrow_mut().push(s);
     let comp: BTreeMap<&str, &Comp> = n.comps.iter().map(|c| (c.reference.as_str(), c)).collect();
     // the pins of each part, as (pin, function, pintype, net); a net with one pin connects nothing
     let mut pins: BTreeMap<&str, Vec<(&str, &str, &str, &str)>> = BTreeMap::new();
@@ -288,6 +307,7 @@ pub fn run(n: &Netlist, stated: &Stated) -> Vec<Fault> {
         if is(r, &["U", "IC"]) {
             let nets: BTreeSet<&str> = ps.iter().filter(|q| (q.2 == "power_in" || (q.2.is_empty() || q.2 == "passive") && supply_pin(q.1)) && !is_ground(q.3) && !single(q.3)).map(|q| q.3).collect();
             for net in nets {
+                note(format!("decoupling {r} {net}"));
                 // the capacitor may sit on the far side of a bead or a 0 Ω link
                 if bridged(net, &["C"], &is_ground).is_empty() && !through(net, false).iter().any(|far| !bridged(far, &["C"], &is_ground).is_empty()) {
                     add("decoupling", r, net, format!("{r} is supplied from {net}, which has no capacitor to ground; add a decoupling capacitor at its supply pin"));
@@ -309,6 +329,9 @@ pub fn run(n: &Netlist, stated: &Stated) -> Vec<Fault> {
             let names: BTreeSet<String> = cc.iter().map(|q| q.0.clone()).collect();
             if names.len() == 2 {
                 let nets: BTreeSet<&str> = cc.iter().map(|q| q.1).collect();
+                for name in &names {
+                    note(format!("usb-cc {r} {name}"));
+                }
                 if nets.len() == 1 && !single(nets.iter().next().unwrap()) {
                     add("usb-cc", r, "", format!("{r}'s CC1 and CC2 are tied together on {}; each needs its own 5.1 kΩ to ground, or a cable with an e-marker pulls both low and the source supplies nothing", nets.iter().next().unwrap()));
                 } else {
@@ -336,6 +359,7 @@ pub fn run(n: &Netlist, stated: &Stated) -> Vec<Fault> {
             let powered = ps.iter().any(|q| q.2 == "power_in" || q.2 == "output" || q.2 == "power_out" || is_rail(q.3) && !is_ground(q.3));
             let nets: BTreeSet<&str> = ps.iter().filter(|q| !is_ground(q.3) && !single(q.3)).map(|q| q.3).collect();
             if !powered && nets.len() == 2 {
+                note(format!("crystal-load {r}"));
                 let bare: Vec<&str> = nets.into_iter().filter(|net| bridged(net, &["C"], &is_ground).is_empty()).collect();
                 if !bare.is_empty() {
                     add("crystal-load", r, "", format!("crystal {r} has no load capacitor to ground on {}; without both it starts off frequency or not at all, unless the IC has them inside", bare.join(" and ")));
@@ -368,6 +392,7 @@ pub fn run(n: &Netlist, stated: &Stated) -> Vec<Fault> {
                     }
                 }
             }
+            note(format!("led-resistor {r}"));
             if !limited {
                 add("led-resistor", r, "", format!("LED {r} has no resistor in series on either terminal ({} and {}); add one, or waive it if a constant-current driver feeds it", ps[0].3, ps[1].3));
             }
@@ -412,6 +437,7 @@ pub fn run(n: &Netlist, stated: &Stated) -> Vec<Fault> {
                 };
                 if let Some((v, rail)) = across
                     && ohm > 0.0 {
+                    note(format!("led-current {r}"));
                     let amps = (v - LED_DROP_V) / ohm;
                     if amps > LED_MAX_A + 1e-9 {
                         add("led-current", r, "", format!("LED {r} gets about {:.1} mA from {rail} ({v} V across the path) through {res} ({}), taking {LED_DROP_V} V across the LED; an indicator LED is rated {:.0} mA. Raise {res}, or waive it with the LED's forward voltage and rating", amps * 1e3, show_ohms(ohm), LED_MAX_A * 1e3));
@@ -434,6 +460,9 @@ pub fn run(n: &Netlist, stated: &Stated) -> Vec<Fault> {
                     || w.iter().filter(|x| x.as_str() != "N").map(|x| x.as_str()).collect::<Vec<_>>() == ["ON", "OFF"]);
             // a part marked DNP is not on the board: a pull-up left unfitted holds nothing (review 25, 7)
             let unfitted = |o: &str| comp.get(o).is_some_and(|x| x.flags().contains(&"dnp"));
+            if enable && !is_ground(q.3) && !is_rail(q.3) {
+                note(format!("enable-floating {r} {name}"));
+            }
             if enable && !is_ground(q.3) && !is_rail(q.3) && on(q.3).iter().all(|(o, p)| (*o == r && *p == q.0) || is(o, &["C", "TP"]) || unfitted(o)) {
                 let dnp: Vec<&str> = on(q.3).iter().filter(|(o, _)| *o != r && !is(o, &["C", "TP"]) && unfitted(o)).map(|(o, _)| *o).collect();
                 let what = if single(q.3) { "is connected to nothing".to_string() } else if dnp.is_empty() { format!("has only capacitors and test points on {}", q.3) } else { format!("has nothing fitted on {} to hold it ({} not fitted)", q.3, dnp.join(", ")) };
@@ -441,10 +470,15 @@ pub fn run(n: &Netlist, stated: &Stated) -> Vec<Fault> {
             }
 
             // a regulator's feedback divider
-            if !(w.len() == 1 && matches!(w[0].as_str(), "FB" | "VFB")) || is_ground(q.3) || is_rail(q.3) {
+            // VSENSE whole, with at most a pin number after it: `VSENSE+`, `VSENSE-` and `VSENSE1` are a current
+            // sense amplifier's (review 28, 9)
+            let tk = tokens(q.1);
+            let vsense = tk.first().is_some_and(|x| x == "VSENSE") && tk[1..].iter().all(|x| x.chars().all(|c| c.is_ascii_digit())) && !q.1.to_ascii_uppercase().contains("VSENSE+") && !q.1.to_ascii_uppercase().contains("VSENSE-");
+            if !(w.len() == 1 && matches!(w[0].as_str(), "FB" | "VFB") || vsense) || is_ground(q.3) || is_rail(q.3) {
                 continue;
             }
             if single(q.3) {
+                note(format!("feedback {r} {name}"));
                 add("feedback", r, name, format!("{r}'s feedback pin {name} is connected to nothing; the regulator has no measure of its output"));
                 continue;
             }
@@ -465,6 +499,7 @@ pub fn run(n: &Netlist, stated: &Stated) -> Vec<Fault> {
             let tops: BTreeSet<&str> = high.iter().map(|x| x.2).collect();
             if high.is_empty() {
                 if !low.is_empty() {
+                    note(format!("feedback {r} {name}"));
                     add("feedback", r, name, format!("{r}'s feedback pin {name} has {} to ground and no resistor from the output; it reads 0 V and the regulator drives its output as high as it can", names(&low)));
                 }
                 continue;
@@ -475,6 +510,9 @@ pub fn run(n: &Netlist, stated: &Stated) -> Vec<Fault> {
             }
             let out = *tops.iter().next().unwrap();
             let Some(want) = volts(out) else { continue };
+            // listed only where the divider is held against something: a pin whose net the rule gives up on, or
+            // whose output has no voltage, is not in the list (review 28, 4)
+            note(format!("feedback {r} {name}"));
             let ratio = if low.is_empty() { 1.0 } else { 1.0 + parallel(&high) / parallel(&low) };
             let divider = if low.is_empty() { format!("{} and no resistor to ground", names(&high)) } else { format!("{} over {}", names(&high), names(&low)) };
             match c.lcsc().and_then(|code| stated.vref.iter().find(|(k, _)| k.eq_ignore_ascii_case(&code)).map(|(_, v)| *v)) {
@@ -511,6 +549,7 @@ pub fn run(n: &Netlist, stated: &Stated) -> Vec<Fault> {
         if by_pin == 0 && !tokens(leaf(&net.name)).iter().any(|x| line_word(x)) {
             continue;
         }
+        note(format!("i2c-pullup {}", net.name));
         if bridged(&net.name, &["R", "RN"], &|o| is_rail(o) && !is_ground(o)).is_empty() {
             let at = net.nodes.iter().find(|x| is(&x.reference, &["U", "IC"])).unwrap_or(&net.nodes[0]);
             add("i2c-pullup", &at.reference, &net.name, format!("I2C net {} has no pull-up resistor to a supply; the bus idles low and no device answers, unless a module on it carries the pull-ups", net.name));
@@ -518,7 +557,10 @@ pub fn run(n: &Netlist, stated: &Stated) -> Vec<Fault> {
     }
     out.sort_by(|a, b| a.item.cmp(&b.item));
     out.dedup_by(|a, b| a.item == b.item);
-    out
+    let mut read = read.into_inner();
+    read.sort();
+    read.dedup();
+    (out, read)
 }
 
 #[cfg(test)]
@@ -768,6 +810,57 @@ mod tests {
     }
 
     #[test]
+    fn a_regulators_input_is_a_supply_pin() {
+        // source: examples/usb-buck, 16 Nov 2026
+        for name in ["VIN", "VIN_2", "PVIN", "AVIN", "VIN1", "VDD", "VCC_3"] {
+            assert!(supply_pin(name), "{name}");
+        }
+        for name in ["VIN+", "VIN-", "VINP", "VINN", "VIN+_3", "VSENSE", "EN", "VOUT", "VIN1+", "VIN1-", "VIN(+)", "VIN\u{2212}", "VIN_P", "VIN_N", "VIN_SNS", "VIN1+_3"] {
+            assert!(!supply_pin(name), "{name}");
+        }
+        let bare = nl(&[("U1", "buck"), ("R1", "10k")], &[("V5", &[("U1", "2", "VIN", "passive"), ("R1", "1", "", "passive")]), ("GND", &[("U1", "7", "GND", "passive"), ("R1", "2", "", "passive")])]);
+        assert_eq!(run(&bare, &Stated::default()).into_iter().map(|f| f.item).collect::<Vec<_>>(), ["decoupling U1 V5"]);
+        // what was read is listed whether or not it was found wanting
+        let fine = nl(&[("U1", "buck"), ("C1", "10u")], &[("V5", &[("U1", "2", "VIN", "passive"), ("C1", "1", "", "passive")]), ("GND", &[("U1", "7", "GND", "passive"), ("C1", "2", "", "passive")])]);
+        let (faults, read) = run_noting(&fine, &Stated::default());
+        assert!(faults.is_empty());
+        assert_eq!(read, ["decoupling U1 V5"]);
+    }
+
+    // review 28, 4, 5 and 10: what each rule notes, and that it notes a thing only where it judged it
+    #[test]
+    fn what_was_read_is_what_was_judged() {
+        let n = nl(
+            &[("J1", "USB-C"), ("R1", "5.1k"), ("R2", "5.1k"), ("Y1", "12MHz"), ("C1", "15p"), ("C2", "15p"), ("LED1", "red"), ("R3", "1k"), ("U1", "buck"), ("R4", "100k"), ("R5", "4.7k"), ("C3", "10u"), ("R6", "22k"), ("R7", "150k")],
+            &[
+                ("CC1", &[("J1", "A5", "CC1", "passive"), ("R1", "1", "", "passive")]),
+                ("CC2", &[("J1", "B5", "CC2", "passive"), ("R2", "1", "", "passive")]),
+                ("XA", &[("Y1", "1", "", "passive"), ("C1", "1", "", "passive"), ("U1", "8", "XIN", "passive")]),
+                ("XB", &[("Y1", "2", "", "passive"), ("C2", "1", "", "passive"), ("U1", "9", "XOUT", "passive")]),
+                ("+3V3", &[("R3", "1", "", "passive"), ("U1", "1", "VIN", "passive"), ("C3", "1", "", "passive"), ("R4", "1", "", "passive"), ("R5", "1", "", "passive")]),
+                ("LA", &[("R3", "2", "", "passive"), ("LED1", "1", "A", "passive")]),
+                ("EN", &[("U1", "2", "EN", "passive"), ("R4", "2", "", "passive")]),
+                ("SDA", &[("U1", "3", "SDA", "passive"), ("R5", "2", "", "passive")]),
+                ("VOUT", &[("R6", "1", "", "passive"), ("U1", "5", "SW", "passive")]),
+                ("FB", &[("U1", "4", "FB", "passive"), ("R6", "2", "", "passive"), ("R7", "1", "", "passive")]),
+                ("GND", &[("J1", "A1", "GND", "passive"), ("R1", "2", "", "passive"), ("R2", "2", "", "passive"), ("C1", "2", "", "passive"), ("C2", "2", "", "passive"), ("LED1", "2", "K", "passive"), ("U1", "7", "GND", "passive"), ("C3", "2", "", "passive"), ("R7", "2", "", "passive")]),
+            ],
+        );
+        let (faults, read) = run_noting(&n, &Stated::default());
+        assert!(faults.is_empty(), "{:?}", faults.iter().map(|f| &f.item).collect::<Vec<_>>());
+        // the divider is on VOUT, a net with no voltage: found, not judged, so not listed
+        assert_eq!(read, ["crystal-load Y1", "decoupling U1 +3V3", "enable-floating U1 EN", "i2c-pullup SDA", "led-current LED1", "led-resistor LED1", "usb-cc J1 CC1", "usb-cc J1 CC2"]);
+        // with the output's voltage stated the divider is held against it, and listed
+        let stated = Stated { volts: [("VOUT".to_string(), 5.0)].into(), ..Default::default() };
+        let (faults, read) = run_noting(&n, &stated);
+        assert_eq!(faults.iter().map(|f| f.item.as_str()).collect::<Vec<_>>(), ["feedback U1 FB"]);
+        assert!(read.contains(&"feedback U1 FB".to_string()));
+        // a current-sense amplifier's VSENSE+ and VSENSE- are no feedback pins (review 28, 9)
+        let amp = nl(&[("U1", "amp"), ("R1", "22k"), ("R2", "150k")], &[("V5", &[("R1", "1", "", "passive")]), ("S", &[("U1", "1", "VSENSE+", "passive"), ("R1", "2", "", "passive"), ("R2", "1", "", "passive")]), ("GND", &[("U1", "2", "GND", "passive"), ("R2", "2", "", "passive")])]);
+        assert!(run_noting(&amp, &Stated::default()).0.is_empty());
+    }
+
+    #[test]
     fn feedback_dividers() {
         // the badge carrier's converter: 150 k over 22 k from a 0.5 V reference is 3.91 V, on a net named V5
         let board = |top: &'static str, bottom: &'static str, out: &'static str| {
@@ -792,6 +885,9 @@ mod tests {
         assert!(of(&board("180k", "20k", "V5"), &vref).is_empty());
         // a net with no voltage: nothing to compare
         assert!(of(&board("22k", "150k", "VOUT"), &vref).is_empty());
+        // the TPS54331 calls its feedback pin VSENSE (examples/usb-buck, 16 Nov 2026)
+        let vsense = nl(&[("U1", "buck"), ("R2", "22k"), ("C1", "22u")], &[("V5", &[("U1", "6", "PH", "passive"), ("C1", "1", "", "passive")]), ("FB", &[("U1", "5", "VSENSE", "passive"), ("R2", "1", "", "passive")]), ("GND", &[("U1", "7", "GND", "passive"), ("R2", "2", "", "passive"), ("C1", "2", "", "passive")])]);
+        assert_eq!(of(&vsense, &none), ["feedback U1 VSENSE"]);
         // the top resistor missing
         let open = nl(&[("U1", "buck"), ("R2", "22k"), ("C1", "22u")], &[("V5", &[("U1", "6", "VOUT", "passive"), ("C1", "1", "", "passive")]), ("FB", &[("U1", "4", "FB", "input"), ("R2", "1", "", "passive")]), ("GND", &[("U1", "8", "GND", "passive"), ("R2", "2", "", "passive"), ("C1", "2", "", "passive")])]);
         assert_eq!(of(&open, &none), ["feedback U1 FB"]);

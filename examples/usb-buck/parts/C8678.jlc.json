@@ -1,0 +1,49 @@
+{
+  "fetched": "2026-11-16",
+  "part": {
+    "attributes": [
+      {
+        "attribute_name_en": "Voltage - Forward(Vf@If)",
+        "attribute_value_name": "550mV@3A"
+      },
+      {
+        "attribute_name_en": "Power Dissipation",
+        "attribute_value_name": "-"
+      },
+      {
+        "attribute_name_en": "Non-Repetitive Peak Forward Surge Current",
+        "attribute_value_name": "80A"
+      },
+      {
+        "attribute_name_en": "Voltage - DC Reverse(Vr)",
+        "attribute_value_name": "40V"
+      },
+      {
+        "attribute_name_en": "Operating Junction Temperature Range",
+        "attribute_value_name": "-55℃~+125℃"
+      },
+      {
+        "attribute_name_en": "Diode Configuration",
+        "attribute_value_name": "Standalone"
+      },
+      {
+        "attribute_name_en": "Current - Rectified",
+        "attribute_value_name": "3A"
+      },
+      {
+        "attribute_name_en": "Reverse Leakage Current (Ir)",
+        "attribute_value_name": "500uA@40V"
+      }
+    ],
+    "componentBrandEn": "MDD(Microdiode Semiconductor)",
+    "componentCode": "C8678",
+    "componentLibraryType": "base",
+    "componentModelEn": "SS34",
+    "componentProductType": 0,
+    "componentSpecificationEn": "SMA(DO-214AC)",
+    "componentTypeEn": "Schottky Diodes",
+    "describe": "-55℃~+125℃ 3A 40V 500uA@40V 550mV@3A Independent SMA(DO-214AC) Schottky Diodes ROHS",
+    "preferredComponentFlag": false,
+    "stockCount": 2688800
+  }
+}

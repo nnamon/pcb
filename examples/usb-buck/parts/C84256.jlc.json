@@ -1,0 +1,89 @@
+{
+  "fetched": "2026-11-16",
+  "part": {
+    "attributes": [
+      {
+        "attribute_name_en": "Mounting Style",
+        "attribute_value_name": "Top-mount"
+      },
+      {
+        "attribute_name_en": "Operating Temperature",
+        "attribute_value_name": "-30℃~+85℃"
+      },
+      {
+        "attribute_name_en": "Wavelength - Dominant",
+        "attribute_value_name": "615nm~630nm"
+      },
+      {
+        "attribute_name_en": "Half wave width",
+        "attribute_value_name": "15nm"
+      },
+      {
+        "attribute_name_en": "Color Temperature",
+        "attribute_value_name": "-"
+      },
+      {
+        "attribute_name_en": "ESD Withstand Voltage",
+        "attribute_value_name": "-"
+      },
+      {
+        "attribute_name_en": "Test Current",
+        "attribute_value_name": "25mA"
+      },
+      {
+        "attribute_name_en": "Viewing Angle",
+        "attribute_value_name": "130°"
+      },
+      {
+        "attribute_name_en": "Lamp Holder Type",
+        "attribute_value_name": "1.2mm square LED"
+      },
+      {
+        "attribute_name_en": "Emitting Material",
+        "attribute_value_name": "-"
+      },
+      {
+        "attribute_name_en": "Luminous Intensity",
+        "attribute_value_name": "195mcd"
+      },
+      {
+        "attribute_name_en": "Power(Watts)",
+        "attribute_value_name": "65mW"
+      },
+      {
+        "attribute_name_en": "Lumens",
+        "attribute_value_name": "-"
+      },
+      {
+        "attribute_name_en": "Diode Configuration",
+        "attribute_value_name": "Discrete Diode"
+      },
+      {
+        "attribute_name_en": "Illumination Color",
+        "attribute_value_name": "Red"
+      },
+      {
+        "attribute_name_en": "Lens Color",
+        "attribute_value_name": "Water Clear"
+      },
+      {
+        "attribute_name_en": "Peak Wavelength",
+        "attribute_value_name": "630nm"
+      },
+      {
+        "attribute_name_en": "Voltage - Forward(Vf)",
+        "attribute_value_name": "1.6V~2.6V"
+      }
+    ],
+    "componentBrandEn": "Foshan NationStar Optoelectronics",
+    "componentCode": "C84256",
+    "componentLibraryType": "base",
+    "componentModelEn": "NCD0805R1",
+    "componentProductType": 0,
+    "componentSpecificationEn": "0805",
+    "componentTypeEn": "LED Indication - Discrete",
+    "describe": "-30℃~+85℃ 1.6V~2.6V 130° 195mcd 25mA 615nm~630nm 630nm 65mW Discrete Diode Red 0805 LED Indication - Discrete ROHS",
+    "preferredComponentFlag": false,
+    "stockCount": 3756834
+  }
+}

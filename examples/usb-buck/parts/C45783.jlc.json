@@ -1,0 +1,33 @@
+{
+  "fetched": "2026-11-16",
+  "part": {
+    "attributes": [
+      {
+        "attribute_name_en": "Voltage Rating",
+        "attribute_value_name": "25V"
+      },
+      {
+        "attribute_name_en": "Tolerance",
+        "attribute_value_name": "±20%"
+      },
+      {
+        "attribute_name_en": "Capacitance",
+        "attribute_value_name": "22uF"
+      },
+      {
+        "attribute_name_en": "Temperature Coefficient",
+        "attribute_value_name": "X5R"
+      }
+    ],
+    "componentBrandEn": "Samsung Electro-Mechanics",
+    "componentCode": "C45783",
+    "componentLibraryType": "base",
+    "componentModelEn": "CL21A226MAQNNNE",
+    "componentProductType": 0,
+    "componentSpecificationEn": "0805",
+    "componentTypeEn": "Multilayer Ceramic Capacitors MLCC - SMD/SMT",
+    "describe": "22uF 25V X5R ±20% 0805 Multilayer Ceramic Capacitors MLCC - SMD/SMT ROHS",
+    "preferredComponentFlag": false,
+    "stockCount": 4097327
+  }
+}

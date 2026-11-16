@@ -208,7 +208,16 @@ fn empty_board(l: &Loaded) -> Result<String> {
 }
 
 /// `pcb sync`: see the module documentation.
-pub fn run(l: &Loaded, rip: bool, work: &Path, out_path: &str) -> Result<Report> {
+/// The courtyard's width and height in a footprint's text, as its `fp_rect` on a courtyard layer gives them.
+fn courtyard_size(node: &sexpr::Node) -> Option<(f64, f64)> {
+    let r = node.find_all("fp_rect").find(|g| g.find("layer").and_then(|x| x.arg(1)).is_some_and(|x| x.ends_with("CrtYd")))?;
+    let (s, e) = (r.find("start")?, r.find("end")?);
+    Some(((e.num(1)? - s.num(1)?).abs(), (e.num(2)? - s.num(2)?).abs()))
+}
+
+/// `refit` also replaces a part whose courtyard on the board is not the one its footprint converts to now: a board
+/// made before 0.12.0 has courtyards round the pads alone (review 28, 6). Without it those parts are warned of.
+pub fn run(l: &Loaded, rip: bool, refit: bool, work: &Path, out_path: &str) -> Result<Report> {
     let p = &l.project;
     let problems = crate::project::check(p);
     if !problems.is_empty() {
@@ -300,6 +309,7 @@ pub fn run(l: &Loaded, rip: bool, work: &Path, out_path: &str) -> Result<Report>
         rep.removed.push(f.reference.clone());
     }
     // parts already there: renet, or replace when the footprint changed
+    let mut stale_courtyards: Vec<String> = vec![];
     let mut new_parts: Vec<&crate::netlist::Comp> = vec![];
     for c in &nl.comps {
         let r = &resolved[&c.reference];
@@ -313,7 +323,15 @@ pub fn run(l: &Loaded, rip: bool, work: &Path, out_path: &str) -> Result<Report>
         // so the BOM, carries the new part (review 18, 4)
         let prop = |k: &str| node.find_all("property").find(|q| q.arg(1) == Some(k)).and_then(|q| q.arg(2)).unwrap_or("").to_string();
         let part_changed = prop("LCSC") != r.lcsc.clone().unwrap_or_default() || prop("Value") != c.value || flags_differ(&node, &c.flags(), &r.text);
-        if f.lib_id != r.lib_id || part_changed {
+        let old_courtyard = f.lib_id == r.lib_id
+            && match (courtyard_size(&node), sexpr::parse(&r.text).ok().as_ref().and_then(courtyard_size)) {
+                (Some(a), Some(c)) => (a.0 - c.0).abs() > 0.01 || (a.1 - c.1).abs() > 0.01,
+                _ => false,
+            };
+        if old_courtyard && !refit {
+            stale_courtyards.push(c.reference.clone());
+        }
+        if f.lib_id != r.lib_id || part_changed || (old_courtyard && refit) {
             if f.locked || node.find("locked").is_some() {
                 return Err(refused("locked", format!("{} is locked; its footprint would change from {} to {}", f.reference, f.lib_id, r.lib_id)));
             }
@@ -459,6 +477,9 @@ pub fn run(l: &Loaded, rip: bool, work: &Path, out_path: &str) -> Result<Report>
         std::fs::write(&pro, serde_json::to_string_pretty(&v)?)?;
     }
     rep.written = out_path.to_string();
+    if !stale_courtyards.is_empty() {
+        rep.warnings.push(warn("courtyard-old", format!("{} part(s) carry a courtyard other than the one their footprint now gives ({}): made before pcb 0.12.0, round the pads alone. pcb sync --refit replaces them where they stand, copper kept; edits to their silkscreen are lost", stale_courtyards.len(), stale_courtyards.join(", "))));
+    }
     if !rep.added.is_empty() {
         rep.warnings.push(warn("unplaced", format!("{} part(s) added beside the board; place them with pcb place", rep.added.len())));
     }

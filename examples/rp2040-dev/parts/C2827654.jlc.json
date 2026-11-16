@@ -1,0 +1,65 @@
+{
+  "fetched": "2026-11-16",
+  "part": {
+    "attributes": [
+      {
+        "attribute_name_en": "Operating Temperature",
+        "attribute_value_name": "-55℃~+125℃"
+      },
+      {
+        "attribute_name_en": "Type",
+        "attribute_value_name": "ESD"
+      },
+      {
+        "attribute_name_en": "Junction Capacitance",
+        "attribute_value_name": "0.35pF"
+      },
+      {
+        "attribute_name_en": "Number of Channels",
+        "attribute_value_name": "2"
+      },
+      {
+        "attribute_name_en": "Peak Pulse Power Dissipation (Ppp)",
+        "attribute_value_name": "150W"
+      },
+      {
+        "attribute_name_en": "level of protection",
+        "attribute_value_name": "IEC 61000-4-2"
+      },
+      {
+        "attribute_name_en": "Clamping Voltage",
+        "attribute_value_name": "12V"
+      },
+      {
+        "attribute_name_en": "Polarity",
+        "attribute_value_name": "Unidirectional"
+      },
+      {
+        "attribute_name_en": "Peak Pulse Current (Ipp)",
+        "attribute_value_name": "6A"
+      },
+      {
+        "attribute_name_en": "Voltage - Breakdown",
+        "attribute_value_name": "6V"
+      },
+      {
+        "attribute_name_en": "Reverse Stand-Off Voltage (Vrwm)",
+        "attribute_value_name": "5V"
+      },
+      {
+        "attribute_name_en": "Reverse Leakage Current (Ir)",
+        "attribute_value_name": "80nA"
+      }
+    ],
+    "componentBrandEn": "TECH PUBLIC",
+    "componentCode": "C2827654",
+    "componentLibraryType": "expand",
+    "componentModelEn": "USBLC6-2SC6",
+    "componentProductType": 0,
+    "componentSpecificationEn": "SOT-23-6",
+    "componentTypeEn": "ESD and Surge Protection (TVS/ESD)",
+    "describe": "-55℃~+125℃ 0.35pF 12V 150W 2 5V 6A 6V 80nA ESD IEC 61000-4-2、IEC 61000-4-5、IEC 61000-4-4 Unidirectional SOT-23-6 ESD and Surge Protection (TVS/ESD) ROHS",
+    "preferredComponentFlag": false,
+    "stockCount": 211763
+  }
+}

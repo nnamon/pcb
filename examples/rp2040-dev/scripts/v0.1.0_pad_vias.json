@@ -1,0 +1,87 @@
+{
+ "ops": [
+  {
+   "op": "add_via",
+   "net": "GND",
+   "at": [
+    32.7,
+    45.0
+   ],
+   "size": 0.6,
+   "drill": 0.3,
+   "free": true
+  },
+  {
+   "op": "add_via",
+   "net": "GND",
+   "at": [
+    31.6,
+    45.0
+   ],
+   "size": 0.6,
+   "drill": 0.3,
+   "free": true
+  },
+  {
+   "op": "add_via",
+   "net": "GND",
+   "at": [
+    33.8,
+    45.0
+   ],
+   "size": 0.6,
+   "drill": 0.3,
+   "free": true
+  },
+  {
+   "op": "add_via",
+   "net": "GND",
+   "at": [
+    32.7,
+    43.9
+   ],
+   "size": 0.6,
+   "drill": 0.3,
+   "free": true
+  },
+  {
+   "op": "add_via",
+   "net": "GND",
+   "at": [
+    32.7,
+    46.1
+   ],
+   "size": 0.6,
+   "drill": 0.3,
+   "free": true
+  },
+  {
+   "op": "add_track",
+   "net": "GND",
+   "layer": "F.Cu",
+   "width": 0.3,
+   "points": [
+    [
+     32.7,
+     32.049
+    ],
+    [
+     32.7,
+     30.9
+    ]
+   ],
+   "free_end": true
+  },
+  {
+   "op": "add_via",
+   "net": "GND",
+   "at": [
+    32.7,
+    30.9
+   ],
+   "size": 0.6,
+   "drill": 0.3,
+   "free": true
+  }
+ ]
+}

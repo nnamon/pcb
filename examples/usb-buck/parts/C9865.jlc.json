@@ -1,0 +1,69 @@
+{
+  "fetched": "2026-11-16",
+  "part": {
+    "attributes": [
+      {
+        "attribute_name_en": "Operating Temperature",
+        "attribute_value_name": "-40℃~+150℃@(TJ)"
+      },
+      {
+        "attribute_name_en": "Function",
+        "attribute_value_name": "Step-down type"
+      },
+      {
+        "attribute_name_en": "Synchronous Rectifier",
+        "attribute_value_name": "No"
+      },
+      {
+        "attribute_name_en": "Frequency - Switching",
+        "attribute_value_name": "570kHz"
+      },
+      {
+        "attribute_name_en": "Output Type",
+        "attribute_value_name": "Adjustable"
+      },
+      {
+        "attribute_name_en": "Voltage - Supply",
+        "attribute_value_name": "3.5V~28V"
+      },
+      {
+        "attribute_name_en": "Output Current",
+        "attribute_value_name": "3A"
+      },
+      {
+        "attribute_name_en": "Quiescent Current",
+        "attribute_value_name": "110uA"
+      },
+      {
+        "attribute_name_en": "Features",
+        "attribute_value_name": "Overcurrent Protection、Light load efficient mode、Adjustable soft-start、Cycle-by-cycle current limiting、External compensation"
+      },
+      {
+        "attribute_name_en": "Switch tube (built-in/external)",
+        "attribute_value_name": "Built-in"
+      },
+      {
+        "attribute_name_en": "Topology",
+        "attribute_value_name": "Buck"
+      },
+      {
+        "attribute_name_en": "Output Voltage",
+        "attribute_value_name": "800mV~25V"
+      },
+      {
+        "attribute_name_en": "Number of Outputs",
+        "attribute_value_name": "1"
+      }
+    ],
+    "componentBrandEn": "Texas Instruments",
+    "componentCode": "C9865",
+    "componentLibraryType": "expand",
+    "componentModelEn": "TPS54331DR",
+    "componentProductType": 0,
+    "componentSpecificationEn": "SOIC-8",
+    "componentTypeEn": "DC-DC Converters",
+    "describe": "-40℃~+150℃@(TJ) 1 110uA 3.5V~28V 3A 570kHz 800mV~25V Adjustable Buck Buck Built-in No SOIC-8 DC-DC Converters ROHS",
+    "preferredComponentFlag": true,
+    "stockCount": 356949
+  }
+}

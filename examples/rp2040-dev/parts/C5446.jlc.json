@@ -1,0 +1,65 @@
+{
+  "fetched": "2026-11-16",
+  "part": {
+    "attributes": [
+      {
+        "attribute_name_en": "Power Supply Rejection Ratio (PSRR)",
+        "attribute_value_name": "-"
+      },
+      {
+        "attribute_name_en": "Operating Temperature",
+        "attribute_value_name": "-40℃~+85℃@(Ta)"
+      },
+      {
+        "attribute_name_en": "standby current",
+        "attribute_value_name": "1uA"
+      },
+      {
+        "attribute_name_en": "Noise",
+        "attribute_value_name": "-"
+      },
+      {
+        "attribute_name_en": "Voltage - Supply",
+        "attribute_value_name": "6V"
+      },
+      {
+        "attribute_name_en": "Output Type",
+        "attribute_value_name": "Fixed"
+      },
+      {
+        "attribute_name_en": "Output Current",
+        "attribute_value_name": "200mA"
+      },
+      {
+        "attribute_name_en": "Output Configuration",
+        "attribute_value_name": "Positive"
+      },
+      {
+        "attribute_name_en": "Features",
+        "attribute_value_name": "Over Current Protection、Short Circuit Protection"
+      },
+      {
+        "attribute_name_en": "Output Voltage",
+        "attribute_value_name": "3.3V"
+      },
+      {
+        "attribute_name_en": "Voltage Dropout",
+        "attribute_value_name": "-"
+      },
+      {
+        "attribute_name_en": "Number of Outputs",
+        "attribute_value_name": "1"
+      }
+    ],
+    "componentBrandEn": "Torex Semicon",
+    "componentCode": "C5446",
+    "componentLibraryType": "base",
+    "componentModelEn": "XC6206P332MR-G",
+    "componentProductType": 0,
+    "componentSpecificationEn": "SOT-23-3L",
+    "componentTypeEn": "Voltage Regulators - Linear, Low Drop Out (LDO) Regulators",
+    "describe": "-40℃~+85℃@(Ta) 1 1uA 200mA 3.3V 6V Fixed Over Current Protection Positive SOT-23-3L Voltage Regulators - Linear, Low Drop Out (LDO) Regulators ROHS",
+    "preferredComponentFlag": false,
+    "stockCount": 499498
+  }
+}

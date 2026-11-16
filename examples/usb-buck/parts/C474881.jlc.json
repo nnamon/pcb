@@ -1,0 +1,73 @@
+{
+  "fetched": "2026-11-16",
+  "part": {
+    "attributes": [
+      {
+        "attribute_name_en": "Operating Temperature",
+        "attribute_value_name": "-30℃~+120℃"
+      },
+      {
+        "attribute_name_en": "Number of Positions or Pins",
+        "attribute_value_name": "1x2P"
+      },
+      {
+        "attribute_name_en": "Voltage Rating (Max)",
+        "attribute_value_name": "250V"
+      },
+      {
+        "attribute_name_en": "Number of Rows",
+        "attribute_value_name": "1"
+      },
+      {
+        "attribute_name_en": "Color",
+        "attribute_value_name": "Blue"
+      },
+      {
+        "attribute_name_en": "Current Rating",
+        "attribute_value_name": "17A"
+      },
+      {
+        "attribute_name_en": "Wire Gauge - AWG",
+        "attribute_value_name": "14~22"
+      },
+      {
+        "attribute_name_en": "Wire Gauge - mm2",
+        "attribute_value_name": "1.5"
+      },
+      {
+        "attribute_name_en": "Height Above Board",
+        "attribute_value_name": "10mm"
+      },
+      {
+        "attribute_name_en": "Mounting Type",
+        "attribute_value_name": "Through Hole"
+      },
+      {
+        "attribute_name_en": "Screw Specification",
+        "attribute_value_name": "M2.5"
+      },
+      {
+        "attribute_name_en": "Number of Pins",
+        "attribute_value_name": "2P"
+      },
+      {
+        "attribute_name_en": "Pitch",
+        "attribute_value_name": "5mm"
+      },
+      {
+        "attribute_name_en": "Number of PINs Per Row",
+        "attribute_value_name": "2"
+      }
+    ],
+    "componentBrandEn": "Cixi Kefa Elec",
+    "componentCode": "C474881",
+    "componentLibraryType": "expand",
+    "componentModelEn": "KF301-5.0-2P",
+    "componentProductType": 0,
+    "componentSpecificationEn": "Plugin,P=5mm",
+    "componentTypeEn": "Screw Terminal Blocks",
+    "describe": "-30℃~+120℃ 1 1.5 14~22 17A 1x2P 2 250V 2P 5mm Blue Through Hole 插件,P=5mm Screw Terminal Blocks ROHS",
+    "preferredComponentFlag": false,
+    "stockCount": 86655
+  }
+}

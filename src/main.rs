@@ -164,6 +164,11 @@ enum Cmd {
         /// Output board (default: overwrite the input).
         #[arg(long, short)]
         out: Option<String>,
+        /// pcb.toml, or the folder holding it. A via or track the edit leaves hanging on a net with a `[[zone]]`
+        /// there is accepted, for ground vias laid before `pcb zone` makes the pour they land on (mark them
+        /// `free`); `pcb check` still reports any the pour does not reach.
+        #[arg(long)]
+        project: Option<String>,
     },
     /// What changed between two boards (files, or git revisions as REV:path): footprints, copper per net, nets.
     Diff {
@@ -379,6 +384,10 @@ enum Cmd {
         /// Remove the tracks and vias of nets whose pads change, rather than refusing
         #[arg(long)]
         rip: bool,
+        /// Also replace, where it stands, each part whose courtyard is not the one its footprint gives now (a
+        /// board made before pcb 0.12.0). Copper is kept; edits to those footprints' silkscreen are lost
+        #[arg(long)]
+        refit: bool,
         #[arg(long, default_value = "pcb_work/sync")]
         work: String,
         /// Output board (default: the project's board)
@@ -914,14 +923,28 @@ fn run(cli: Cli) -> Result<Reply> {
             for f in &r.findings {
                 h += &format!("\n  {} {}: {}", if f.waived.is_some() { "waived" } else { "FAIL  " }, f.check, f.message);
             }
+            // what the name-reading checks found to judge: a rule that read nothing of a part passes it in silence
+            if !r.read.circuit.is_empty() {
+                let mut by_rule: std::collections::BTreeMap<&str, Vec<&str>> = std::collections::BTreeMap::new();
+                for item in &r.read.circuit {
+                    let (rule, what) = item.split_once(' ').unwrap_or((item, ""));
+                    by_rule.entry(rule).or_default().push(what);
+                }
+                h += &format!("
+  read   circuit: {}", by_rule.iter().map(|(rule, v)| format!("{rule} {}", v.join(", "))).collect::<Vec<_>>().join("; "));
+            }
+            if !r.read.decap_loops.is_empty() {
+                h += &format!("
+  read   decoupling loops: {}", r.read.decap_loops.iter().map(|l| format!("{} {} {} mm through {}", l.ic, l.net, l.mm, l.cap)).collect::<Vec<_>>().join("; "));
+            }
             let mut warnings: Vec<contract::Warning> = r.unused_waivers.iter().map(|w| contract::warn("waiver-unused", format!("waiver {w}"))).collect();
             warnings.extend(r.warnings.iter().cloned());
             Ok(Reply { outcome: if r.unwaived == 0 { Outcome::Done } else { Outcome::Rejected }, error: None, written: None, warnings, human: h, data: serde_json::to_value(&r)? })
         }
-        Cmd::Sync { project: proj, rip, work, out } => {
+        Cmd::Sync { project: proj, rip, refit, work, out } => {
             let l = project::load(&project::locate(&proj))?;
             let out = out.unwrap_or_else(|| l.board_path().to_string_lossy().to_string());
-            let r = sync::run(&l, rip, std::path::Path::new(&work), &out)?;
+            let r = sync::run(&l, rip, refit, std::path::Path::new(&work), &out)?;
             let h = format!(
                 "wrote {}{}: {} nets, {} pin names checked; added {}, replaced {}, removed {}, renetted {}; ripped {} segments and {} vias on {:?}",
                 r.written, if r.created_board { " (new board)" } else { "" }, r.nets, r.pins_checked, r.added.len(), r.replaced.len(), r.removed.len(), r.renetted.len(), r.ripped_segments, r.ripped_vias, r.ripped_nets
@@ -1139,7 +1162,7 @@ fn run(cli: Cli) -> Result<Reply> {
             };
             Ok(Reply { outcome: Outcome::Done, error: None, written, warnings, human, data: serde_json::to_value(&d)? })
         }
-        Cmd::Edit { board, ops, work, out } => {
+        Cmd::Edit { board, ops, work, out, project: proj } => {
             let text = if ops == "-" {
                 let mut t = String::new();
                 std::io::Read::read_to_string(&mut std::io::stdin(), &mut t)?;
@@ -1151,7 +1174,17 @@ fn run(cli: Cli) -> Result<Reply> {
             };
             let list = edit::parse_ops(&text)?;
             let out = out.unwrap_or_else(|| board.clone());
-            let r = edit::run(&board, &list, &out, std::path::Path::new(&work))?;
+            let allow: Vec<project::DrcAllow> = match &proj {
+                Some(pr) => {
+                    let l = project::load(&project::locate(pr))?;
+                    let nets: std::collections::BTreeSet<&String> = l.project.zone.iter().map(|z| &z.net).collect();
+                    nets.into_iter()
+                        .flat_map(|n| ["via_dangling", "track_dangling", "unconnected_items"].map(|k| project::DrcAllow { kind: k.into(), nets: vec![n.clone()], max: usize::MAX, why: "a net with a zone, joined by the next pcb zone".into() }))
+                        .collect()
+                }
+                None => vec![],
+            };
+            let r = edit::run(&board, &list, &out, std::path::Path::new(&work), &allow)?;
             let rejected = !r.regressions.is_empty();
             let mut human = r.ops.join("\n");
             human += &format!("\nDRC {} -> {}", r.drc_total_before, r.drc_total_after);
