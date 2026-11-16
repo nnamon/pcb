@@ -1,2 +1,3 @@
 # One line per version: tag, commit, then the tag message (tab-separated).
 # The "Tag and release" workflow (run by hand) creates each missing tag and its GitHub release. Never edit or remove a line.
+v0.1.0	c1ca20c7ea839c30f21e0918897ed5adb6632873	rp2040-dev v0.1.0: an example, released and not ordered; Gate 1 and Gate 2 closed. No git tag: it lives in the pcb repository, at this commit
