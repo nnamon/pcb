@@ -483,7 +483,7 @@ fn everywhere(b: &Board, net: &str) -> bool {
 }
 
 /// `pcb place --suggest`: a `[[place]]` entry for every part without one (or for `only`). Nothing is written.
-pub fn suggest(l: &Loaded, only: &[String]) -> Result<Report> {
+pub fn suggest(l: &Loaded, only: &[String], work: &Path) -> Result<Report> {
     const GAP: f64 = 0.25;
     const STEP: f64 = 0.5;
     const REACH: f64 = 20.0;
@@ -534,6 +534,46 @@ pub fn suggest(l: &Loaded, only: &[String]) -> Result<Report> {
     let mut silk: Vec<((f64, f64, f64, f64), bool)> = vec![];
     let mut drawn: Vec<(crate::board::Segment, f64, bool)> = vec![];
     let mut coppers: Vec<((f64, f64, f64, f64), bool, bool)> = vec![];
+    // decoupling, from the circuit: each capacitor between an IC's supply net and ground, with its pin on the supply
+    // net and the supply pads it serves ("U1.5"). These go first and to those pads, whatever else is on the net and
+    // whether or not the net is poured (0.12.1; before it a pull-up or a test pad placed first took the supply pin,
+    // and a capacitor on a poured supply net got no place at all: rp2040-dev's fifteen)
+    let mut decaps: BTreeMap<String, (String, Vec<String>)> = BTreeMap::new();
+    if let Some(rel) = p.project.netlist.as_ref() {
+        // a netlist that cannot be read costs the order, not the suggestions (review 29, 6)
+        match crate::netlist::load(&l.path.parent().unwrap_or(Path::new(".")).join(rel), &work.join("netlist")) {
+            Ok(nl) => {
+                for d in crate::circuit::decoupling_pairs(&nl) {
+                    // the pads the net's capacitors belong at: the IC's supply pins, and the output pin of a
+                    // regulator that feeds the net, which wants its capacitor as much (review 29, 3)
+                    let mut pads: Vec<String> = d.ic_pins.iter().map(|pin| format!("{}.{}", d.ic, pin)).collect();
+                    for x in nl.nets.iter().filter(|n| n.name == d.net).flat_map(|n| &n.nodes) {
+                        if (x.reference.starts_with('U') || x.reference.starts_with("IC")) && crate::circuit::output_pin(&x.function, &x.pintype) {
+                            pads.push(format!("{}.{}", x.reference, x.pin));
+                        }
+                    }
+                    for (c, sp, _, _) in &d.caps {
+                        // a capacitor whose pin on the supply net is no pad of its footprint is placed as any other part
+                        // (review 29, 2: it was taken as ready and had nothing to be placed by)
+                        if !b.footprint_by_ref(c).is_some_and(|f| f.pads.iter().any(|q| &q.number == sp)) {
+                            continue;
+                        }
+                        let e = decaps.entry(c.clone()).or_insert_with(|| (sp.clone(), vec![]));
+                        for name in &pads {
+                            if !e.1.contains(name) {
+                                e.1.push(name.clone());
+                            }
+                        }
+                    }
+                }
+            }
+            Err(e) => rep.warnings.push(warn("decoupling-unread", format!("[project] netlist {rel} could not be read ({e}), so decoupling capacitors are placed like any other part, not at supply pads first"))),
+        }
+    }
+    // every placed pad by name, and the supply pads a capacitor has been put at
+    // (a pin with several pads of one number has several places)
+    let mut pad_at: BTreeMap<String, Vec<(f64, f64)>> = BTreeMap::new();
+    let mut served: BTreeSet<String> = BTreeSet::new();
     let bounds = |pts: &[(f64, f64)]| pts.iter().fold((f64::MAX, f64::MAX, f64::MIN, f64::MIN), |a, q| (a.0.min(q.0), a.1.min(q.1), a.2.max(q.0), a.3.max(q.1)));
     // a designator's box: the points of `silk-owner` span 0.8 of the text's height, and KiCad's letters reach 0.67
     // of it above the middle and 0.63 below (review 27, 1: pads 0.15 mm from the shorter box lay on the letters)
@@ -566,6 +606,9 @@ pub fn suggest(l: &Loaded, only: &[String]) -> Result<Report> {
             }
             if !everywhere(&b, &q.net) {
                 by_net.entry(q.net.clone()).or_default().push((q.x, q.y, format!("{}.{}", f.reference, q.number), false));
+            }
+            if !q.number.is_empty() {
+                pad_at.entry(format!("{}.{}", f.reference, q.number)).or_default().push((q.x, q.y));
             }
         }
         if wanted(f) {
@@ -614,15 +657,41 @@ pub fn suggest(l: &Loaded, only: &[String]) -> Result<Report> {
     }
     loose.sort_by_key(|x| natural(&x.f.reference));
 
+    // a decoupling capacitor waits for its IC while the IC is still beside the board
+    let mut hold = true;
     while !loose.is_empty() {
-        // next: the part with the largest share of its pads on nets that have a placed pad
+        // next: a decoupling capacitor whose supply pad is placed, then the part with the largest share of its pads
+        // on nets that have a placed pad
         let share = |x: &Loose| {
             let n = x.pads.iter().filter(|q| by_net.get(&q.0).is_some_and(|v| !v.is_empty())).count();
             (n as f64 / x.pads.len().max(1) as f64, n)
         };
-        let Some((i, _)) = loose.iter().enumerate().filter(|(_, x)| share(x).1 > 0).max_by(|a, c| c.1.tried.cmp(&a.1.tried).then(share(a.1).partial_cmp(&share(c.1)).unwrap()).then(natural(&c.1.f.reference).cmp(&natural(&a.1.f.reference)))) else { break };
+        let ready = |x: &Loose| decaps.get(&x.f.reference).is_some_and(|d| d.1.iter().any(|t| pad_at.contains_key(t)));
+        let waits = |x: &Loose| hold && !ready(x) && decaps.get(&x.f.reference).is_some_and(|d| d.1.iter().any(|t| loose.iter().any(|y| t.split_once('.').is_some_and(|(r, _)| r == y.f.reference))));
+        let Some((i, _)) = loose
+            .iter()
+            .enumerate()
+            .filter(|(_, x)| ready(x) || (share(x).1 > 0 && !waits(x)))
+            .max_by(|a, c| c.1.tried.cmp(&a.1.tried).then(ready(a.1).cmp(&ready(c.1))).then(share(a.1).partial_cmp(&share(c.1)).unwrap()).then(natural(&c.1.f.reference).cmp(&natural(&a.1.f.reference))))
+        else {
+            // only capacitors waiting for an IC that found no place are left: place them as any other part
+            if hold && loose.iter().any(|x| share(x).1 > 0) {
+                hold = false;
+                continue;
+            }
+            break;
+        };
         let mut x = loose.remove(i);
         let bottom = x.f.layer == "B.Cu";
+        // a decoupling capacitor: the index of its pad on the supply net, and the placed supply pads it may serve,
+        // the ones no capacitor is at yet when there are any
+        let decap: Option<(usize, Vec<(String, (f64, f64))>)> = decaps.get(&x.f.reference).and_then(|d| {
+            let k = x.f.pads.iter().position(|q| q.number == d.0)?;
+            let all: Vec<(String, (f64, f64))> = d.1.iter().flat_map(|t| pad_at.get(t).into_iter().flatten().map(move |at| (t.clone(), *at))).collect();
+            let free: Vec<(String, (f64, f64))> = all.iter().filter(|t| !served.contains(&t.0)).cloned().collect();
+            let v = if free.is_empty() { all } else { free };
+            (!v.is_empty()).then_some((k, v))
+        });
         // the nearest placed pad of a net, one no earlier part was put beside when there is one
         let nearest = |net: &str, at: (f64, f64)| -> Option<(f64, usize)> {
             let v = by_net.get(net)?;
@@ -633,10 +702,10 @@ pub fn suggest(l: &Loaded, only: &[String]) -> Result<Report> {
         let targets: Vec<(f64, f64)> = x.pads.iter().filter_map(|q| by_net.get(&q.0).map(|v| (v.iter().map(|t| t.0).sum::<f64>() / v.len() as f64, v.iter().map(|t| t.1).sum::<f64>() / v.len() as f64))).collect();
         let near_pads: Vec<(f64, f64)> = x.pads.iter().filter_map(|q| {
             let v = by_net.get(&q.0)?;
-            let c = targets[0];
+            let c = *targets.first()?;
             nearest(&q.0, c).map(|(_, k)| (v[k].0, v[k].1))
         }).collect();
-        let centre = if near_pads.is_empty() { targets[0] } else { (near_pads.iter().map(|t| t.0).sum::<f64>() / near_pads.len() as f64, near_pads.iter().map(|t| t.1).sum::<f64>() / near_pads.len() as f64) };
+        let centre = if let Some((_, v)) = &decap { v[0].1 } else if near_pads.is_empty() { targets.first().copied().unwrap_or((cx, cy)) } else { (near_pads.iter().map(|t| t.0).sum::<f64>() / near_pads.len() as f64, near_pads.iter().map(|t| t.1).sum::<f64>() / near_pads.len() as f64) };
         let start = (cx + ((centre.0 - cx) / STEP).round() * STEP, cy + ((centre.1 - cy) / STEP).round() * STEP);
         let turns: Vec<f64> = if bottom { vec![x.f.rot.rem_euclid(360.0)] } else { vec![0.0, 90.0, 180.0, 270.0] };
         let steps = (REACH / STEP) as i32;
@@ -677,9 +746,15 @@ pub fn suggest(l: &Loaded, only: &[String]) -> Result<Report> {
                     // the cost: how far each pad is from the nearest placed pad of its net, a little for the distance
                     // from the start so equal places settle near it
                     let mut cost = 0.001 * (at.0 - start.0).hypot(at.1 - start.1);
-                    for q in &x.pads {
+                    for (k, q) in x.pads.iter().enumerate() {
                         let (dx, dy) = rotate(q.1, q.2, phi);
-                        if let Some((d, _)) = nearest(&q.0, (at.0 + dx, at.1 + dy)) {
+                        let here = (at.0 + dx, at.1 + dy);
+                        // a decoupling capacitor's supply pad goes to a supply pad of its IC, not to the net's nearest pad
+                        if let Some((dk, v)) = &decap
+                            && *dk == k
+                        {
+                            cost += v.iter().map(|t| (t.1.0 - here.0).hypot(t.1.1 - here.1)).fold(f64::MAX, f64::min);
+                        } else if let Some((d, _)) = nearest(&q.0, here) {
                             cost += d;
                         }
                     }
@@ -731,11 +806,24 @@ pub fn suggest(l: &Loaded, only: &[String]) -> Result<Report> {
         // its pads are placed now; the pads it was put beside are spoken for
         let mut beside = vec![];
         let mut add = vec![];
+        let mut decouples = None;
         for (k, q) in x.pads.iter().enumerate() {
             let (dx, dy) = rotate(q.1, q.2, phi);
             let here = (at.0 + dx, at.1 + dy);
-            if let Some((_, j)) = nearest(&q.0, here) {
+            if let Some((dk, v)) = &decap
+                && *dk == k
+            {
+                // the supply pad it ended nearest is served, and spoken for among the net's pads
+                let t = v.iter().min_by(|a, c| (a.1.0 - here.0).hypot(a.1.1 - here.1).total_cmp(&(c.1.0 - here.0).hypot(c.1.1 - here.1))).unwrap();
+                if let Some(j) = by_net.get(&q.0).and_then(|n| n.iter().position(|e| e.2 == t.0)) {
+                    beside.push((q.0.clone(), j));
+                }
+                decouples = Some(t.0.clone());
+            } else if let Some((_, j)) = nearest(&q.0, here) {
                 beside.push((q.0.clone(), j));
+            }
+            if !x.f.pads[k].number.is_empty() {
+                pad_at.entry(format!("{}.{}", x.f.reference, x.f.pads[k].number)).or_default().push(here);
             }
             if x.f.pads[k].kind == "thru_hole" {
                 let q0 = &x.f.pads[k];
@@ -757,7 +845,10 @@ pub fn suggest(l: &Loaded, only: &[String]) -> Result<Report> {
         for (net, q) in add {
             by_net.entry(net).or_default().push(q);
         }
-        rep.suggested.push(Suggested { reference: x.f.reference.clone(), at: [r3(at.0 - cx), r3(cy - at.1)], rot_deg: phi, side: side_of(x.f).into(), basis: format!("near {}{}", names.join(", "), if over_silk { "; over silkscreen: move a designator" } else { "" }), over_silk });
+        if let Some(t) = &decouples {
+            served.insert(t.clone());
+        }
+        rep.suggested.push(Suggested { reference: x.f.reference.clone(), at: [r3(at.0 - cx), r3(cy - at.1)], rot_deg: phi, side: side_of(x.f).into(), basis: format!("{}{}", match &decouples { Some(t) => format!("decouples {t}"), None => format!("near {}", names.join(", ")) }, if over_silk { "; over silkscreen: move a designator" } else { "" }), over_silk });
     }
     for x in &loose {
         rep.unsuggested.push(format!("{}: nothing placed connects to it but ground and poured nets", x.f.reference));

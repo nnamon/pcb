@@ -2,10 +2,11 @@
 //!
 //! Freerouting 2.5.0 on Java 25 runs headless (`--gui.enabled=false`): no display server, no dialogs. Its fanout
 //! pre-pass (0.25 mm vias, may rip existing traces) and automatic neckdown (narrows a net below its class width) are
-//! turned off; the plane nets are the board's zone nets, not its default GND and VCC; the routable layers are set
-//! here, because 2.5 routes on a DSN `(type power)` layer that has no plane; nets not being routed are in classes
-//! the autorouter skips; analytics are off. Each run gets a fresh user-data directory in the work directory, because 2.5 reads
-//! router and DRC settings from `freerouting.json` there (the GUI writes that file), and a run must not depend on it.
+//! turned off (0.12.1 tried the neckdown for nets wider than their pads and did not keep it: DESIGN.md); the plane
+//! nets are the board's zone nets, not its default GND and VCC; the routable layers are set here, because 2.5 routes
+//! on a DSN `(type power)` layer that has no plane; nets not being routed are in classes the autorouter skips;
+//! analytics are off. Each run gets a fresh user-data directory in the work directory, because 2.5 reads router and
+//! DRC settings from `freerouting.json` there (the GUI writes that file), and a run must not depend on it.
 
 use crate::contract::failed;
 use anyhow::Result;

@@ -247,7 +247,7 @@ r = run("place", "--project", d, "--suggest")
 sug = {s["reference"]: s for s in r["data"].get("suggested", [])}
 left = [x.split(":")[0] for x in r["data"].get("unsuggested", [])]
 want("suggest: every part beside the board has an entry or a reason, and the board is not written", r["outcome"] == "done" and sorted(list(sug) + left) == sorted(dropped) and len(sug) >= len(dropped) - 2 and sha(board) == h and "written" not in r, (sorted(sug), left))
-want("suggest: each entry says which pads it was put near", all(s["basis"].startswith("near ") and len(s["basis"]) > 6 for s in sug.values()), [s["basis"] for s in sug.values()][:5])
+want("suggest: each entry says which pads it was put near", all(s["basis"].startswith(("near ", "decouples ")) and len(s["basis"]) > 6 for s in sug.values()), [s["basis"] for s in sug.values()][:5])
 open(p, "a").write("\n" + r["data"].get("toml", ""))
 r2 = run("place", "--project", d, "--work", os.path.join(d, "w3"))
 grew = [a for a in r2["data"].get("allowed", []) if not a.startswith(("silk_over_copper", "silk_overlap", "silk_edge_clearance"))]

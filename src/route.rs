@@ -498,6 +498,28 @@ fn nets_turned(dsn: &str, turn: usize) -> Result<String> {
     e.apply(dsn)
 }
 
+/// For each of `nets` with a width in `widths`: the narrowest copper pad of the net that the width is wider than,
+/// as (net, REF.PAD, the pad's narrow side in mm, the width). A net no wider than its pads gives nothing.
+pub fn wider_than_pads(b: &Board, nets: &[String], widths: &BTreeMap<String, f64>) -> Vec<(String, String, f64, f64)> {
+    let mut out = vec![];
+    for n in nets {
+        let Some(&w) = widths.get(n) else { continue };
+        let narrowest = b
+            .footprints
+            .iter()
+            .flat_map(|f| f.pads.iter().map(move |q| (f, q)))
+            .filter(|(_, q)| &q.net == n && q.kind != "np_thru_hole" && q.layers.iter().any(|l| l.ends_with(".Cu")) && q.w > 0.0 && q.h > 0.0)
+            .map(|(f, q)| (q.w.min(q.h), format!("{}.{}", f.reference, q.number)))
+            .min_by(|a, c| a.0.total_cmp(&c.0).then(a.1.cmp(&c.1)));
+        if let Some((across, pad)) = narrowest
+            && w > across + 1e-6
+        {
+            out.push((n.clone(), pad, (across * 1e3).round() / 1e3, w));
+        }
+    }
+    out
+}
+
 /// The width most of a net's tracks use (its most common width), for nets wider than the board default.
 fn net_widths(b: &Board) -> BTreeMap<String, f64> {
     let mut counts: BTreeMap<&str, BTreeMap<i64, usize>> = BTreeMap::new();
@@ -1509,6 +1531,19 @@ pub fn run(board_path: &str, out_path: &str, o: &Opts) -> Result<Report> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_open_net_wider_than_its_narrowest_pad_is_named() {
+        // source: rp2040-dev v0.1.0. V1V1 at 0.3 mm into U1's 0.2 mm pads was left open with only still-open to say
+        // so. C1's pad is wider than the track and is not the one named; a net at its pad's width gives nothing
+        let src = r#"(kicad_pcb (version 20260206)
+            (footprint "q" (layer "F.Cu") (at 0 0) (property "Reference" "U1") (pad "45" smd rect (at 0 0) (size 0.2 0.875) (layers "F.Cu") (net "V1V1")) (pad "7" smd rect (at 1 0) (size 0.875 0.2) (layers "F.Cu") (net "SIG")))
+            (footprint "c" (layer "F.Cu") (at 5 0) (property "Reference" "C1") (pad "1" smd rect (at 0 0) (size 0.6 0.65) (layers "F.Cu") (net "V1V1")) (pad "2" smd rect (at 1 0) (size 0.6 0.65) (layers "F.Cu") (net "SIG"))))"#;
+        let b = crate::board::Board::from_str(src.to_string()).unwrap();
+        let widths: std::collections::BTreeMap<String, f64> = [("V1V1".to_string(), 0.3), ("SIG".to_string(), 0.2)].into();
+        let got = super::wider_than_pads(&b, &["V1V1".to_string(), "SIG".to_string(), "OTHER".to_string()], &widths);
+        assert_eq!(got, [("V1V1".to_string(), "U1.45".to_string(), 0.2, 0.3)]);
+    }
+
     #[test]
     fn a_piece_of_a_split_track_is_not_new_copper() {
         // source: review 21, 11 and review 26, 12. A 35 mm B.Cu track of N cut at 12 mm where new copper joins it

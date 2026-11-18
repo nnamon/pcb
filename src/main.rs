@@ -796,6 +796,21 @@ fn run(cli: Cli) -> Result<Reply> {
                 rep.still_open, rep.drc_total_before, rep.drc_total_after, rep.fixed.join("\n  "), rep.regressions.join("\n  ")
             ) + &stage_note + &if cross.is_empty() { String::new() } else { format!("\nlongest run off the first layer: {}", cross.join(", ")) };
             let mut warnings: Vec<Warning> = rep.still_open.iter().map(|n| contract::warn("still-open", format!("{n} is still not fully connected"))).collect();
+            // an open net laid wider than a pad it has to enter: a likely reason, named (0.12.1; rp2040-dev's 1.1 V
+            // and 3.3 V nets at 0.3 mm into the RP2040's 0.2 mm pads were left open with only still-open to say so).
+            // A net with no width of its own was laid at the board's default (review 29, 4)
+            if !rep.still_open.is_empty() && let Ok(after) = board::Board::load(&rep.written) {
+                let default = std::fs::read_to_string(std::path::Path::new(&board).with_extension("kicad_pro")).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()).and_then(|v| v.pointer("/net_settings/classes/0/track_width").and_then(|x| x.as_f64())).filter(|w| *w > 0.0);
+                let mut laid = rep.net_widths.clone();
+                if let Some(w) = default {
+                    for n in &rep.still_open {
+                        laid.entry(n.clone()).or_insert(w);
+                    }
+                }
+                for (n, pad, across, w) in route::wider_than_pads(&after, &rep.still_open, &laid) {
+                    warnings.push(contract::warn("width-over-pad", format!("{n} is open and its width, {w} mm, is wider than {pad} ({across} mm across): the router cannot bring a track that wide into the pad between its neighbours, and does not narrow one, so this is a likely reason. Try the pad's width (--width {n}={across} or [nets.{n:?}] width_mm) and widen the track by hand where there is room; if the net stays open at that width the cause is room, not width: lay it by hand with pcb edit")));
+                }
+            }
             warnings.extend(rep.declared_pinless_nets.iter().map(|n| contract::warn("pinless-net", format!("{n} has copper but no pads; declared to Freerouting"))));
             if let Some(e) = &rep.attempt_error {
                 warnings.push(contract::warn("second-run-failed", format!("the router's second run, without region keep-outs, gave no result; pcb kept the first run's result: {e}")));
@@ -958,8 +973,8 @@ fn run(cli: Cli) -> Result<Reply> {
                 if out.is_some() {
                     return Err(contract::refused("usage", "pcb place --suggest writes no board; leave --out off".to_string()));
                 }
-                let r = place::suggest(&l, &only)?;
-                let h = format!("{} [[place]] entries for parts with none ({} where they are, {} found a place), {} with no suggestion; nothing written\n\n{}", r.suggested.len(), r.suggested.iter().filter(|s| s.basis == "where it is").count(), r.suggested.iter().filter(|s| s.basis != "where it is").count(), r.unsuggested.len(), r.toml.trim_end());
+                let r = place::suggest(&l, &only, std::path::Path::new(&work))?;
+                let h = format!("{} [[place]] entries for parts with none ({} where they are, {} found a place), {} with no suggestion; no board written\n\n{}", r.suggested.len(), r.suggested.iter().filter(|s| s.basis == "where it is").count(), r.suggested.iter().filter(|s| s.basis != "where it is").count(), r.unsuggested.len(), r.toml.trim_end());
                 return Ok(Reply { outcome: Outcome::Done, error: None, written: None, warnings: r.warnings.clone(), human: h, data: serde_json::to_value(&r)? });
             }
             let out = out.unwrap_or_else(|| l.board_path().to_string_lossy().to_string());

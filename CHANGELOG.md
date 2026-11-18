@@ -2,6 +2,16 @@
 
 The minor version is the milestone (see "Milestones" in `DESIGN.md`): 0.4.0 is M4. A patch is a fix within a milestone. Review reports are in `docs/reviews/`.
 
+## 0.12.1 (18 Nov 2026)
+
+Three limits 0.12.0 listed, closed after reading how Backplane (github.com/BackplaneWorks/Backplane and its KiStack skills, read 18 Nov 2026) handles the same things. A patch: no passing board fails, and no file `pcb release` writes changes. `DESIGN.md`, "What reading Backplane found (0.12.1)", has the comparison, what was tried and not kept, and what was left.
+
+- **`pcb place --suggest` places decoupling capacitors first, at supply pads.** A capacitor between an IC's supply net and ground now goes to a supply pad of that IC, or to the output pin of a regulator feeding the net, before any other part, one capacitor to each such pad before any gets a second. Its entry says `decouples U1.5`. A supply net with a zone is followed for these capacitors. Before, a pull-up or a test pad placed first took the supply pin, and a capacitor on a poured supply net got no place. Measured on the suggested places, on copies of the examples with their small parts off the board: on `examples/rp2040-dev` 0.12.0 placed 5 of 17 capacitor pads and 0.12.1 places all 17, the farthest 2.0 mm from an IC pad of its net; on `examples/usb-buck` the farthest of the five decoupling capacitors went from 11.7 mm to 2.9 mm. The other parts are placed by the same rule as before, but after the capacitors, so many land elsewhere (13 on rp2040-dev, 10 on usb-buck). A suggestion is still a start: on the usb-buck copy `pcb place` rejects both versions' suggestions for hole clearance until a part is moved.
+- **`pcb place --suggest` reads the netlist**, so with a schematic it writes a scratch netlist under `--work` (it still writes no board). A netlist it cannot read is the warning `decoupling-unread`, and the parts are placed as in 0.12.0.
+- **`pcb route` warns `width-over-pad`** when a net it leaves open was laid wider than a pad of that net, naming the pad and its width as a likely reason. Before, `still-open` was all it said.
+- **`pcb check --fab` warns `fab-stale`** when the fab file's figures were read from the fab over 120 days ago.
+- Review 29 (`docs/reviews/29_0.12.1.md`): 2 blockers, 4 should-fix and 8 minor findings, closed there.
+
 ## 0.12.0 (16 Nov 2026)
 
 What laying out two example boards found. A new MINOR: a part's courtyard now holds its body, so a board whose footprints are replaced can fail `courtyards_overlap` or an `[[edge]] from = "body"` rule; `circuit` and `decap-loop` now judge a regulator by its `VIN` and `VSENSE` pins. A project moves its `[project] pcb` pin to `"0.12"` and runs `pcb check` again. `DESIGN.md`, "What two example boards found".

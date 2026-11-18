@@ -415,6 +415,9 @@ pub fn run(l: &Loaded, work: &Path) -> Result<Report> {
 }
 
 /// As `run`; with `fab`, the Gerbers are plotted and read back too (`pcb check --fab`), each problem a `fab` finding.
+/// A fab file's figures older than this get the warning `fab-stale` at an order check.
+pub const FAB_MAX_AGE_DAYS: i64 = 120;
+
 pub fn run_with(l: &Loaded, work: &Path, fab_read_back: bool) -> Result<Report> {
     let p = &l.project;
     let problems = crate::project::check(p);
@@ -950,6 +953,13 @@ pub fn run_with(l: &Loaded, work: &Path, fab_read_back: bool) -> Result<Report> 
         ));
     }
     if fab_read_back {
+        // the fab's figures change (JLCPCB's 2-layer track minimum went from 0.127 to 0.10 mm between two reads in
+        // November 2026): an order check against figures read long ago says so (0.12.1)
+        if let Some(days) = crate::gates::days_since(&fab.checked)
+            && days > FAB_MAX_AGE_DAYS
+        {
+            warnings.push(crate::contract::warn("fab-stale", format!("{}'s figures were read from the fab on {}, {days} days ago (over {FAB_MAX_AGE_DAYS}): read its capabilities pages again before ordering. The figures are built into pcb: where they differ, use a newer pcb, or update fab/{}.toml in pcb's source and build it", fab.name, fab.checked, fab.name)));
+        }
         let rb = crate::release::read_back(l, &b, &work.join("fab"))?;
         let mut groups: std::collections::BTreeMap<String, Vec<String>> = std::collections::BTreeMap::new();
         for pr in rb.problems {

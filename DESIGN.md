@@ -466,14 +466,14 @@ The attributes are JLCPCB's, typed in by hand per part, and are not a datasheet:
 
 ### `pcb place --suggest`
 
-Writes nothing; prints `[[place]]` entries (`data.suggested`, `data.toml`). A part inside the outline with no entry gets the place it has. For the parts beside the board:
+Writes no board (from 0.12.1 a scratch netlist under `--work`, when the circuit is a schematic); prints `[[place]]` entries (`data.suggested`, `data.toml`). A part inside the outline with no entry gets the place it has. For the parts beside the board:
 
 1. **Order:** the part with the largest share of its pads on nets that already have a placed pad goes first, so a part is placed after the parts it hangs from.
 2. **Cost:** the sum over its pads of the distance to the nearest placed pad of the pad's net. A placed pad that an earlier part was put beside is left to that part while the net has another, so the capacitors of one rail spread over the IC's supply pins.
 3. **Search:** every point of a 0.5 mm grid within 20 mm of the middle of those nearest pads, at the four quarter turns (a bottom-side part keeps its turn). The cheapest place that fits wins.
 4. **Fit:** the part's extent (courtyard and pads, taken about its origin so it holds at any turn) keeps 0.25 mm from every placed part's extent on its side, 0.5 mm from the board's edge (the outline's largest loop) and from its cut-outs (the other loops), inside of none of them, and stays off plated and unplated holes and `[[keepout]]`s that forbid footprints. An outline that is not closed is refused (`outline`).
 
-Ground by name and any net with a zone are not followed. A part with no other connection, or with no room on a first and a second try, is named in warning `unsuggested`. It weighs connection, room and silkscreen (0.11.0, below), nothing else: the result is a first layout to correct, not one to order. On the paddle-keyer with its 31 resistors, capacitors and LED unplaced, all 31 got a place and `pcb place` took them with no DRC regression and no new silkscreen item (0.10.0 left two `silk_over_copper`). Half the parts had a pad within 1.6 mm of a placed pad of its net (the farthest 11.7 mm, on a 15 mm wide board that is nearly full).
+From 0.12.1 a decoupling capacitor goes first and to a supply pad of its IC ("What reading Backplane found"). For every other part: Ground by name and any net with a zone are not followed. A part with no other connection, or with no room on a first and a second try, is named in warning `unsuggested`. It weighs connection, room and silkscreen (0.11.0, below), nothing else: the result is a first layout to correct, not one to order. On the paddle-keyer with its 31 resistors, capacitors and LED unplaced, all 31 got a place and `pcb place` took them with no DRC regression and no new silkscreen item (0.10.0 left two `silk_over_copper`). Half the parts had a pad within 1.6 mm of a placed pad of its net (the farthest 11.7 mm, on a 15 mm wide board that is nearly full).
 
 ### Findings closed
 
@@ -564,6 +564,33 @@ A footprint's courtyard box (`Footprint.courtyard`, used by `[[edge]] from = "bo
 Of eight common multi-unit ICs fetched that day (LM324 twice, 74HC00 twice, LM339, 74HC14, TL074, NE5532), JLCPCB draws only the NE5532 as units; the others are one drawing of 14 pins.
 
 Not done: `--suggest` still knows nothing of heat, noise or reach. `from = "body"` uses a box, so a round or L-shaped body is measured by its box. `pcb symbol` pins stay `passive`. Review 27's findings and what was done about each are in `docs/reviews/27_0.11.0.md`.
+
+## What reading Backplane found (0.12.1)
+
+Backplane (github.com/BackplaneWorks/Backplane, commit 52f56eb, and its KiCad skills in BackplaneWorks/kistack, commit dd6852f; both read on 18 Nov 2026, not run) is a workspace in which agents edit KiCad boards through a fork of KiCad. Most of it is the workspace: viewers, threads, phones, ordering. Read for what bears on `pcb`: its design review (`docs/design-review.md`), fab profiles (`docs/fab-profiles.md`), routing benchmark (`docs/kicad-route-bench.md`), edit tool (`docs/kicad-edit.md`), routing plan (`docs/floorplanner.md`), the headings of its simulation benchmark, and KiStack's placement, layout, schematic, BOM, panel and review skills. Not read: its source code, the KiCad fork, and the rest of its 140 documents.
+
+### Taken
+
+- **Decoupling capacitors first** (`src/place.rs`). KiStack's placement skill places parts "in order of how little distance each connection tolerates": decoupling capacitors at their pins before pull-ups and anything that can sit farther off. `pcb place --suggest` took parts by the share of their pads already connected, so a pull-up could take the supply pin, and it followed no net with a zone, so a capacitor on a poured supply net got no place. Now `circuit::decoupling_pairs` gives each capacitor its pin on the supply net and the supply pads of its ICs, and `circuit::output_pin` adds the output pin of a regulator on that net (review 29: without it the regulator's own capacitor went to a load 5.7 mm away). Such a capacitor is placed as soon as one of those pads is placed, ahead of every other part; its supply pad's cost is the distance to the nearest of those pads no capacitor is at yet (to any of them once all have one); and it waits while its IC is still beside the board, unless the IC finds no place. The other pads of a capacitor and every other part are placed by the rule they were, after the capacitors. A capacitor whose pin is no pad of its footprint, and every capacitor when the netlist cannot be read (warning `decoupling-unread`), is placed like any other part.
+- **The pad a wide net cannot enter** (`route::wider_than_pads`). Backplane's router takes a least track width so a net can narrow at a pad; its benchmark closed 6 more of 47 connections with it. `pcb route` now names, for each net it leaves open, the narrowest pad that the net's width is wider than; the width is the one it routed the net at, or the board's default track width. It is a likely reason and the warning says so: on rp2040-dev the 1.1 V net routed alone into the finished board stays open at 0.2 mm too, for want of room.
+- **Old fab figures** (`check::FAB_MAX_AGE_DAYS`). Backplane dates every fab value and notes the ones read over 120 days ago. A fab file here already carries `checked`; `pcb check --fab` now warns when it is over 120 days old. `PCB_TODAY=YYYY-MM-DD` stands in for today in the tests.
+
+### Tried and not kept: `pcb route --neck`
+
+Freerouting's automatic neckdown, which narrows a track at a pad. On `examples/rp2040-dev` with the 1.1 V net at 0.3 mm into the RP2040's 0.2 mm pads: routing that net alone, 2 segments and 5 connections open without it, 35 segments and 2 open with it, in one attempt and in four. Routing the whole board with it, the 1.1 V net closed, but the router also narrowed 0.15 mm signals to 0.1124 mm, under the board's 0.15 mm minimum, at 47 segments. Raising those to the minimum left two clearance errors, so the result was rejected either way. The neckdown is global in Freerouting 2.5 and cannot be kept to one net. The advice in the warning is what laid that board: route the net at the pad's width.
+
+### Already here
+
+Stock against the order's quantity (`pcb parts`, with substitutes), the Gerbers exported again and compared (`pcb release`, `pcb compare-gerbers`), DRC before and after every edit with only the new findings failing (`src/gate.rs`), fab limits written as KiCad rules.
+
+### Left, with the reason
+
+- **Vias from surface pads to an inner plane.** Still no command (README, known limits). Backplane's router places a via in or beside a pad as part of routing; `pcb` would need a fan-out step of its own. The largest gap left.
+- **Trace widths for an impedance from the stackup.** Backplane estimates them from the fab's published stackups. `pcb` has no stackup data; GUIDELINES leaves impedance to JLCPCB's calculator.
+- **Part lifecycle** (not recommended for new designs, end of life). JLCPCB's parts API gives stock and library, not lifecycle.
+- **Datasheet checks with a page and a confidence**, as a recorded finding. Here Gate 1's review does this by hand.
+- **Simulation.** Backplane drives ngspice for filter corners, regulator loops and divider tolerances. `examples/usb-buck/docs/design.md` does those sums by hand.
+- **A routing plan a person approves**, panels (KiKit), 3D checks: outside what `pcb` does.
 
 ## What two example boards found (0.12.0)
 

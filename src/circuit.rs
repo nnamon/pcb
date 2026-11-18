@@ -159,6 +159,12 @@ fn supply_pin(function: &str) -> bool {
     t.iter().any(|x| ["VCC", "VDD", "AVDD", "DVDD", "VDDA", "VDDIO", "VBAT", "IOVDD", "VCCIO"].iter().any(|k| x.starts_with(k)) || input(x))
 }
 
+/// A regulator's or a reference's output pin, by KiCad's pin type or, where a netlist gives none, by name (`VOUT`,
+/// `Vout`, `VREG_VOUT`, `OUT`, `VO`).
+pub fn output_pin(function: &str, pintype: &str) -> bool {
+    pintype == "power_out" || (pintype.is_empty() || pintype == "passive") && tokens(function).iter().any(|t| matches!(t.trim_end_matches(|c: char| c.is_ascii_digit()), "VOUT" | "OUT" | "VO" | "OUTPUT"))
+}
+
 /// Ohms from a resistor's value: `5.1k`, `5k1`, `5.1 kΩ`, `5100`, `4R7`, `0R`.
 pub fn ohms(value: &str) -> Option<f64> {
     let mut words = value.split_whitespace();

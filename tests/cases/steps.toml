@@ -97,6 +97,19 @@ run = ["tests/cases/v012_cases.py", "{pcb}", "{work}"]
 covers = ["check", "edit", "sync"]
 
 [[step]]
+id = "v0121_cases"
+name = "0.12.1 cases: place --suggest puts decoupling capacitors at supply pads first, check --fab says when the fab's figures are old"
+run = ["tests/cases/v0121_cases.py", "{pcb}", "{work}"]
+covers = ["place", "check"]
+
+[[step]]
+id = "v0121_route_cases"
+name = "0.12.1 route case: an open net wider than its pad is told which pad"
+run = ["tests/cases/v0121_cases.py", "{pcb}", "{work}", "{jar}"]
+covers = ["route"]
+needs = ["freerouting"]
+
+[[step]]
 id = "examples"
 name = "the projects under examples/ pass sync, parts, check, gate and release"
 run = ["tests/cases/examples_cases.py", "{pcb}", "{work}"]

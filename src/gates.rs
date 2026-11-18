@@ -120,6 +120,33 @@ pub fn today() -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
+/// Days from 1970-01-01 to a YYYY-MM-DD date (Howard Hinnant's days from civil); `None` for anything else.
+pub fn day_number(date: &str) -> Option<i64> {
+    // four digits, two and two: nothing else is a date here (review 29, 10)
+    let parts: Vec<&str> = date.trim().split('-').collect();
+    if parts.len() != 3 || [4, 2, 2].iter().zip(&parts).any(|(n, p)| p.len() != *n || !p.chars().all(|c| c.is_ascii_digit())) {
+        return None;
+    }
+    let (y, m, d): (i64, i64, i64) = (parts[0].parse().ok()?, parts[1].parse().ok()?, parts[2].parse().ok()?);
+    let leap = y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
+    let days_in = [31, if leap { 29 } else { 28 }, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    if !(1..=12).contains(&m) || d < 1 || d > days_in[(m - 1) as usize] {
+        return None;
+    }
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    Some(era * 146097 + doe - 719468)
+}
+
+/// Whole days from `date` to today. `PCB_TODAY` (YYYY-MM-DD) stands in for today, for the tests.
+pub fn days_since(date: &str) -> Option<i64> {
+    let now = std::env::var("PCB_TODAY").ok().filter(|t| day_number(t).is_some()).unwrap_or_else(today);
+    Some(day_number(&now)? - day_number(date)?)
+}
+
 pub fn pass(l: &Loaded, name: &str, work: &Path) -> Result<Report> {
     if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
         return Err(refused("usage", format!("gate name {name:?}: letters, digits, - and _ only")));
@@ -174,6 +201,23 @@ pub fn require_fresh(l: &Loaded) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn day_numbers_count_days_between_dates() {
+        assert_eq!(day_number("1970-01-01"), Some(0));
+        assert_eq!(day_number("2026-11-10").unwrap() - day_number("2026-07-13").unwrap(), 120);
+        // across a leap day
+        assert_eq!(day_number("2028-03-01").unwrap() - day_number("2028-02-28").unwrap(), 2);
+        assert_eq!(day_number("10 Nov 2026"), None);
+        assert_eq!(day_number("2026-13-01"), None);
+        // review 29, 10: a day the month does not have, a short year, a sign
+        for bad in ["2026-02-31", "2025-02-29", "26-11-10", "+2026-+11-+10", "2026-11-1", "99999999999999999999-01-01"] {
+            assert_eq!(day_number(bad), None, "{bad}");
+        }
+        assert!(day_number("2028-02-29").is_some());
+        // today() and day_number agree
+        assert_eq!(day_number(&today()), Some((std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() / 86400) as i64));
+    }
 
     #[test]
     fn gates_left_out_of_the_hash() {

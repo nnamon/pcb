@@ -72,6 +72,7 @@ Every `pcb` error and warning carries one of these codes (see `src/contract.rs` 
 | `version-mismatch` | status | pcb.toml's version differs from the project's VERSION file |
 | `drc-not-run` | status | KiCad DRC could not be used (for example `drc-truncated`); the message says why |
 | `still-open` | route | A requested net is still not fully connected |
+| `width-over-pad` | route | A net left open was laid wider than a pad of that net, which the message names with its width. The router cannot bring a track that wide into the pad and does not narrow one, so the width is a likely reason, not a proven one. Try the pad's width and widen by hand where there is room; if the net stays open at that width, lay it with `pcb edit` |
 | `pinless-net` | route | A net with copper but no pads was declared to Freerouting |
 | `repeated-ref` | diff | A reference appears more than once on a board; repeats are matched in file order |
 | `fill-overlap` | zone | Two nets' fills overlap at the same priority, so which keeps the copper follows KiCad's zone order, not a choice; set `fill_priority` on one |
@@ -93,6 +94,7 @@ Every `pcb` error and warning carries one of these codes (see `src/contract.rs` 
 | `ripped` | place | Tracks and vias on a moved part's pads were removed; route those nets again |
 | `over-silk` | place --suggest | Parts given a place where their pads or silkscreen meet silkscreen or pads already there, because every clear place was over 3 mm farther from their connections. `pcb place` rejects such an entry as a `silk_over_copper` regression: move the designators there first, or choose another place |
 | `unsuggested` | place --suggest | Parts it found no place for: connected only to ground and poured nets, or with no room within 20 mm of the pads they connect to. Place them by hand |
+| `decoupling-unread` | place | `--suggest` could not read `[project] netlist`, so it placed decoupling capacitors like any other part. Fix the path or the file and run it again |
 | `symbol-partial` | symbol | A symbol was written without some of JLCPCB's drawing (curves), with pins off KiCad's 1.27 mm grid, or with a pin whose direction was taken from its rotation because JLCPCB's symbol draws no line for it; the pins and names are complete. Tidy it in KiCad's symbol editor |
 | `buy-ahead` | parts, release | A part's JLCPCB stock is under 20 times the order's need, or under 1000 |
 | `extended-parts` | parts, release | Extended parts that are not Preferred, each a loading fee, listed; Preferred Extended parts carry none and are named after them |
@@ -109,6 +111,7 @@ Every `pcb` error and warning carries one of these codes (see `src/contract.rs` 
 | `erc-warnings` | check | KiCad's ERC reported warnings on the schematic (counted by type); they do not fail the check |
 | `stated-unmatched` | check | A `[nets.<NET>] voltage_v` or `[parts.<LCSC>] vref_v` names no net or part of the netlist, so the circuit checks do not read it. Name the net in full (`/sheet/NET`) and the LCSC code as the schematic writes it |
 | `carries-unjoined` | check | Pads a net's `carries` names that `pcb` finds joined to none of the others by copper it reads: `width-current` and `via-current` judge nothing at them. Name the pads the current does flow between, or check that copper by hand |
+| `fab-stale` | check | With `--fab`: the fab file's figures were read from the fab over 120 days ago (`checked` in `fab/<name>.toml`). Read the fab's capabilities pages again before ordering. The figures are built into `pcb`: where they differ, use a newer `pcb` or update the file in its source and build it |
 | `erc-skipped` | check | `[project] netlist` is a `.net` file, so KiCad's ERC did not run. Run ERC where the schematic is drawn |
 | `basic-other-package` | search | No Basic or Preferred part for the words in the asked package; Basic parts in other packages are listed |
 | `standard-only` | search | Parts that need Standard assembly were left out; `--standard` lists them |
