@@ -62,6 +62,7 @@
         "before_mm",
         "after_mm",
         "window_mm",
+        "clearance_mm",
         "done",
         "ok"
        ],
@@ -99,6 +100,9 @@
          "items": {
           "type": "string"
          }
+        },
+        "clearance_mm": {
+         "type": "number"
         },
         "ok": {
          "type": "boolean"

@@ -28,7 +28,7 @@ A review's findings become cases in the command's case file, each marked `# sour
 ## Rules
 
 - **No shared check names a board.** Board facts (hole names, back-side parts, keep-outs, nets, expected fills, allowed DRC kinds) live in that board's `fixture.toml`.
-- **Independent oracles.** Each oracle is written or reviewed by an independent reviewer against the spec. A reviewer's oracle and mutations join the suite.
+- **Independent oracles.** Each oracle is written or reviewed by an independent reviewer against the spec. A reviewer's oracle and mutations join the suite. `verify_length` is the exception: its author wrote `pcb length` too, on the same method, and review 30 reviewed it after the fact; its docstring lists what it shares with pcb and what it does not check (stubs, return paths).
 - **Mutations.** Each oracle check needs a mutation in `mutations/` that it catches; without one the check does not count.
 - **Ported cases.** A ported case keeps the reviewer's input and expected outcome; a change to either needs the reason in a comment.
 - **New fixture:** copy the board's inputs into `fixtures/<name>/`, write its `fixture.toml`, and run the suite. `xtask` picks up every folder that has a `fixture.toml`.

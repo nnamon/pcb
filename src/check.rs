@@ -958,6 +958,11 @@ pub fn run_with(l: &Loaded, work: &Path, fab_read_back: bool) -> Result<Report> 
     if !carries_warning.is_empty() {
         warnings.push(crate::contract::warn("carries-unjoined", format!("pcb finds no copper between these pads and the others their net's carries names, so width-current and via-current judge nothing at them: {}. A pad drawn as a polygon, a track ending on the middle of an arc and an open net are not read", carries_warning.join("; "))));
     }
+    // lengths judged on barrels nobody set: a warning, as in pcb length, since the even share is an estimate and
+    // not a fault of the board (review 30, 4)
+    if !p.length.is_empty() && !crate::length::stack(&b).from_stackup {
+        warnings.push(crate::contract::warn("stackup-missing", crate::length::STACKUP_MISSING));
+    }
     if p.finish.is_none() {
         warnings.push(crate::contract::warn("finish-unset", "pcb.toml has no [finish]: the board spec is not held against the assembly service (spec)".to_string()));
     } else if !fab.economic_rules_read && asm.and_then(|a| a.service.as_deref()).unwrap_or("economic") == "economic" {

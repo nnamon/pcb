@@ -1,8 +1,8 @@
 //! `pcb tune`: bring the members of `[[length]]` groups into their windows (0.13.0).
 //!
-//! Source: am3356-sbc 0.2.0, whose DDR3 nets were 1.1 to 2.0 mm outside TI's window once via barrels were counted
-//! (`length.rs`). Its scripts fixed 21 nets; this is those scripts made general. Each member outside its group's
-//! window, the window narrowed by `tune.margin_mm`, is changed in this order:
+//! Source: am3356-sbc 0.2.0, whose DDR3 nets were 1.1 to 2.0 mm from their reference, against TI's ±0.635 mm,
+//! once via barrels were counted (`length.rs`). Its scripts fixed 21 nets; this is those scripts made general.
+//! Each member outside its group's window, the window narrowed by `tune.margin_mm`, is changed in this order:
 //!
 //! 1. **Lower serpentines** (too long). A bump is a run of the path's vertices between two collinear segments going
 //!    the same way, all on one side of the line between them. Its vertices' offsets from that line are scaled by k
@@ -17,7 +17,9 @@
 //!    under the BGA, and only local ones were good.
 //! 4. **Add serpentines** (too short). A straight segment of the path becomes 45° chamfered bumps; a differential
 //!    pair in `pairs` gets coupled bumps, the partner drawn as the miter offset of the first line at the pair's
-//!    spacing, with chamfers of 0.6 times the spacing so the inner line never folds back on itself.
+//!    spacing, with chamfers of 0.6 times the spacing so the inner line never folds back on itself. Both lines gain
+//!    the same, so the gain is held to what lands both in the window, and the partner is measured after and given
+//!    a result of its own (0.13.1). A locked partner track needs `--unlock`, as the member's own do.
 //!
 //! Every change is measured, and kept only when it lands in the window (lowering a bump may stop short and leave the
 //! rest to the next step). New copper keeps `clearance_mm` from other nets' tracks, vias, pads and holes, the
@@ -769,6 +771,8 @@ pub struct MemberResult {
     pub after_mm: Option<f64>,
     /// The window it was aimed into (the group's, narrowed by the margin).
     pub window_mm: (f64, f64),
+    /// What its new copper keeps from other nets' copper: its group's `tune.clearance_mm`, or `rules.clearance_mm`.
+    pub clearance_mm: f64,
     pub done: Vec<String>,
     /// In the window now.
     pub ok: bool,
@@ -776,6 +780,7 @@ pub struct MemberResult {
 
 #[derive(Debug, Serialize)]
 pub struct Report {
+    /// The board's rules; each member's `clearance_mm` is what its group was tuned with.
     pub rules: Rules,
     pub members: Vec<MemberResult>,
     /// Members still outside their window.
@@ -1077,7 +1082,9 @@ impl<'a> Tuner<'a> {
                 m.c = save;
                 continue;
             };
-            // the route's copper, with a via at each change of layer
+            // the route's copper, with a via at each change of layer; each run and via is checked against the
+            // group's clearance off the grid too, since the grid rounds (review 30, 3)
+            let mut clear = true;
             for (k, (li, pts)) in route.iter().enumerate() {
                 let mut pts = pts.clone();
                 if k == 0 {
@@ -1087,6 +1094,7 @@ impl<'a> Tuner<'a> {
                     *pts.last_mut().unwrap() = q;
                 }
                 let name = self.st.layers[layers[*li]].clone();
+                clear &= self.clear_poly(&pts, layers[*li], w / 2.0, &m.c.net, self.rules.clearance_mm);
                 for s in pts.windows(2) {
                     if dist(s[0], s[1]) > 1e-6 {
                         m.c.segs.push(Seg { a: s[0], b: s[1], layer: name.clone(), width: w, arc: None, track: None, locked });
@@ -1095,9 +1103,14 @@ impl<'a> Tuner<'a> {
                 if k + 1 < route.len() {
                     let at = *pts.last().unwrap();
                     if via_at(&m.c, at).is_none() {
+                        clear &= (0..self.st.layers.len()).all(|l| self.world.clear(at, at, vsize / 2.0, l, &[&m.c.net], self.rules.clearance_mm, self.rules.edge_mm, None));
                         m.c.vias.push(ViaC { x: at.0, y: at.1, size: vsize, drill: vdrill, lo: 0, hi: self.st.layers.len() - 1, via: None, locked });
                     }
                 }
+            }
+            if !clear {
+                m.c = save;
+                continue;
             }
             match m.length() {
                 Some(l1) if lo <= l1 && l1 <= hi => return Some((l1, format!("local reroute of a {:.2} mm stretch", pos[c] - pos[a]))),
@@ -1117,7 +1130,8 @@ impl<'a> Tuner<'a> {
             return None;
         }
         let hw = w / 2.0;
-        let clr = self.rules.board_clearance_mm + GRID_MARGIN;
+        // the group's clearance, as the other steps keep (review 30, 3), plus the grid's rounding
+        let clr = self.rules.clearance_mm + GRID_MARGIN;
         let mut trk = vec![vec![false; n]; layers.len()];
         let mut via = vec![false; n];
         let bb = (g.x0, g.y0, g.x0 + g.nx as f64 * GRID, g.y0 + g.ny as f64 * GRID);
@@ -1241,7 +1255,8 @@ impl<'a> Tuner<'a> {
         // the partner's parallel segment beside it, 0.1 to 0.4 mm away, sharing over 1 mm
         let mut best: Option<(usize, f64, f64, f64, bool)> = None;
         for (k, t) in pm.c.segs.iter().enumerate() {
-            if t.layer != s.layer || t.arc.is_some() {
+            // a locked partner track is changed only with --unlock, as the member's own are (review 30, 2)
+            if t.layer != s.layer || t.arc.is_some() || (t.locked && !self.unlock) {
                 continue;
             }
             let l2 = dist(t.a, t.b);
@@ -1338,7 +1353,10 @@ pub fn plan(b: &Board, board_path: &std::path::Path, groups: &[&Group], o: &Opts
                 continue;
             }
             let centre = rep.reference_mm.unwrap_or(if wlo.is_finite() && whi.is_finite() { (wlo + whi) / 2.0 } else if whi.is_finite() { hi } else { lo });
-            let (aim_long, aim_short) = (if hi.is_finite() { (centre.max(lo) + hi) / 2.0 } else { lo }, if lo.is_finite() { (centre.min(hi) + lo) / 2.0 } else { hi });
+            // a window open on one side has no middle: aim `margin` inside its narrowed edge, so the result is not on
+            // the edge itself (review 30, 5: a min_mm-only group landed on 31.08 against a bottom of 31.08)
+            let aim_long = if !hi.is_finite() { lo } else if lo.is_finite() { (centre.max(lo) + hi) / 2.0 } else { ((centre + hi) / 2.0).min(hi - margin) };
+            let aim_short = if !lo.is_finite() { hi } else if hi.is_finite() { (centre.min(hi) + lo) / 2.0 } else { ((centre + lo) / 2.0).max(lo + margin) };
             let tune_layers: Vec<usize> = match g.tune.as_ref().and_then(|x| x.layers.clone()) {
                 Some(ls) => ls.iter().filter_map(|l| st.index(l)).collect(),
                 None => {
@@ -1362,7 +1380,7 @@ pub fn plan(b: &Board, board_path: &std::path::Path, groups: &[&Group], o: &Opts
                 let mut m = t.member(&hs[0]);
                 let Some(l0) = m.length() else { continue };
                 let partner = g.pairs.iter().find(|p| p.contains(&mname)).map(|p| if p[0] == mname { p[1].clone() } else { p[0].clone() });
-                let mut r = MemberResult { group: g.name.clone(), member: mname.clone(), before_mm: Some(length::r3(l0)), after_mm: None, window_mm: (length::r3(lo), length::r3(hi)), done: vec![], ok: false };
+                let mut r = MemberResult { group: g.name.clone(), member: mname.clone(), before_mm: Some(length::r3(l0)), after_mm: None, window_mm: (length::r3(lo), length::r3(hi)), clearance_mm: t.rules.clearance_mm, done: vec![], ok: false };
                 if phase && l0 > hi {
                     if partner.is_some() {
                         r.done.push("a pair member: only lengthened, with its partner".into());
@@ -1388,29 +1406,60 @@ pub fn plan(b: &Board, board_path: &std::path::Path, groups: &[&Group], o: &Opts
                     let need = |got: f64| ((lo - l0 - got).max(0.0), aim_short - l0 - got, hi - l0 - got);
                     match &partner {
                         Some(pn) => {
+                            // Both lines gain the same, so the gain must land each of them in the window (review 30,
+                            // 1: N, already near the top, was pushed 1.34 mm over it while P was brought in).
                             let hop = length::Hop { net: pn.clone(), ..hs[0].clone() };
                             let mut pm = t.member(&hop);
-                            loop {
-                                if m.length().is_some_and(|x| x >= lo) {
-                                    break;
-                                }
-                                let mut gained = 0.0;
-                                for seg in t.straight(&m) {
-                                    let g1 = t.lengthen_pair(&mut m, &mut pm, seg, need(got), hmax);
-                                    if g1 > 0.0 {
-                                        gained = g1;
+                            let (save_m, save_p) = (m.c.clone(), pm.c.clone());
+                            let p0 = pm.length();
+                            let pair_need = |got: f64| {
+                                let pl = p0.unwrap_or(l0);
+                                let (least, most) = ((lo - l0 - got).max(lo - pl - got).max(0.0), (hi - l0 - got).min(hi - pl - got));
+                                (least, (aim_short - l0 - got).clamp(least, most.max(least)), most)
+                            };
+                            let fits = |x: Option<f64>| x.is_some_and(|x| lo - 1e-9 <= x && x <= hi + 1e-9);
+                            if p0.is_some() && pair_need(0.0).0 <= pair_need(0.0).2 {
+                                loop {
+                                    if fits(m.length()) && fits(pm.length()) {
                                         break;
                                     }
+                                    let mut gained = 0.0;
+                                    for seg in t.straight(&m) {
+                                        let g1 = t.lengthen_pair(&mut m, &mut pm, seg, pair_need(got), hmax);
+                                        if g1 > 0.0 {
+                                            gained = g1;
+                                            break;
+                                        }
+                                    }
+                                    if gained <= 0.0 {
+                                        break;
+                                    }
+                                    got += gained;
                                 }
-                                if gained <= 0.0 {
-                                    break;
-                                }
-                                got += gained;
                             }
-                            if got > 0.0 {
+                            let p1 = pm.length();
+                            if got > 0.0 && fits(m.length()) && fits(p1) {
                                 t.keep(&pm);
                                 paired.insert(pn.clone());
                                 r.done.push(format!("coupled serpentines with {pn}, +{got:.3} mm each"));
+                                // the partner's own result, measured after the change
+                                let pr = MemberResult { group: g.name.clone(), member: pn.clone(), before_mm: p0.map(length::r3), after_mm: p1.map(length::r3), window_mm: (length::r3(lo), length::r3(hi)), clearance_mm: t.rules.clearance_mm, done: vec![format!("coupled serpentines with {mname}, +{got:.3} mm each")], ok: true };
+                                match results.iter_mut().find(|x: &&mut MemberResult| x.group == g.name && &x.member == pn) {
+                                    Some(x) => {
+                                        x.after_mm = pr.after_mm;
+                                        x.ok = true;
+                                        x.done.extend(pr.done);
+                                    }
+                                    None => results.push(pr),
+                                }
+                            } else {
+                                if got > 0.0 {
+                                    r.done.push(format!("coupled serpentines with {pn} found no gain that lands both in the window; left as it was"));
+                                } else if p0.is_some() && pair_need(0.0).0 > pair_need(0.0).2 {
+                                    r.done.push(format!("no gain lands both it and {pn} in the window"));
+                                }
+                                m.c = save_m;
+                                pm.c = save_p;
                             }
                         }
                         None => {
@@ -1515,7 +1564,8 @@ pub fn run(l: &crate::project::Loaded, groups: &[&Group], o: &Opts, ops_out: Opt
         return Ok(rep);
     }
     let gate = crate::gate::Gate::begin(work, &board_path.to_string_lossy())?;
-    let g = gate.finish_allowing(&candidate, out, !b.zones.is_empty(), &l.project.drc_allow)?;
+    // a member left outside its window rejects the result, so the board is untouched (review 30, 6)
+    let g = gate.finish_judged(&candidate, out, !b.zones.is_empty(), &l.project.drc_allow, !rep.outside.is_empty())?;
     rep.fixed = g.fixed;
     rep.regressions = g.regressions;
     rep.allowed = g.allowed;

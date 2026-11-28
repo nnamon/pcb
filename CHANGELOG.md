@@ -2,9 +2,26 @@
 
 The minor version is the milestone (see "Milestones" in `DESIGN.md`): 0.4.0 is M4. A patch is a fix within a milestone. Review reports are in `docs/reviews/`.
 
+## 0.13.1 (28 Nov 2026)
+
+Review 30's findings on 0.13.0 (`docs/reviews/30_0.13.0.md`): 4 should-fix and 12 minor, closed there. A patch: no board that passed `pcb check` fails it now, and no file `pcb release` writes changes. `pcb tune`'s exit code does change for a run that leaves members outside, below.
+
+- **`pcb tune` pairs:** the coupled gain is held to what lands both lines in the window, and the change is kept only when both are in; the partner is measured after it and has an entry of its own. 0.13.0 aimed the gain from the short line alone and pushed a partner near the window's top 1.34 mm over it, reporting `done`.
+- **`pcb tune` locks:** a pair partner's locked track is changed only with `--unlock`; 0.13.0 deleted it.
+- **`pcb tune` reroute** keeps `tune.clearance_mm` (it kept the board's clearance), and each run and new via is checked off the grid. Each member's entry gives the clearance its group was tuned with (`data.members[].clearance_mm`, new and required in `schemas/tune.json`). On am3356-sbc fe7216b all 21 nets still come in, in 466 operations where 0.13.0 made 465, with DRC 472 before and after.
+- **`pcb tune` outcome:** a member left outside its window makes the outcome `rejected` (exit 1) and the result goes to `<board>.rejected.kicad_pcb`, so the board is untouched; 0.13.0 answered `done`.
+- **`pcb tune` aim:** a window open on one side (`min_mm` or `max_mm` alone) is aimed `margin_mm` inside its narrowed edge; 0.13.0 aimed at the edge and landed on 31.08 against a bottom of 31.08, then called the member outside.
+- **`pcb check`** warns `stackup-missing` when the project has a `[[length]]` group and the board no stackup, and a `length` finding through a via says its barrels are guessed. A warning, as in `pcb length`: an error would fail boards that passed.
+- **`pcb length`:** an arc counts its radius times its angle (16 chords read a 2 mm half circle 0.010 mm short). The message for a part with no pad on the net names the part once.
+- **`return-path`:** a via of the plane's own net no longer excuses the track round it, and with `layers` left out a signal layer's references are the neighbours that hold a fill.
+- **Docs:** "1.1 to 2.0 mm outside TI's window" is corrected to "from their reference": the 21 nets were 0.49 to 1.34 mm beyond the window's edge. `DESIGN.md` says `max_stub_mm` counts a reversible connector's other orientation. `tests/oracles/verify_length.py` and `tests/README.md` say the length oracle shares its method with pcb.
+- **Tests:** `tests/cases/v013_cases.py` section 6, one case per finding fixed, each failing on 0.13.0.
+
+Not done: a T-joint off the centre line is still not joined, and a split is still any two plane nets under one net on one layer. Review 30's closures give the reasons.
+
 ## 0.13.0 (28 Nov 2026)
 
-Routed length with via barrels, the plane under a track, and length tuning, from am3356-sbc 0.2.0: its DDR3 nets were matched on planar track length, and with the barrels of their vias counted 21 were 1.1 to 2.0 mm outside TI's ±0.635 mm window. A new MINOR: `pcb check` has two new findings, `schemas/quality.json` requires `return_path`, and `schemas/check.json` takes the two new check names. A project moves its `[project] pcb` pin to `"0.13"`. `DESIGN.md`, "Length with via barrels, return paths and `pcb tune`".
+Routed length with via barrels, the plane under a track, and length tuning, from am3356-sbc 0.2.0: its DDR3 nets were matched on planar track length, and with the barrels of their vias counted 21 were 1.1 to 2.0 mm from their reference, against TI's ±0.635 mm (0.49 to 1.34 mm beyond the window's edge). A new MINOR: `pcb check` has two new findings, `schemas/quality.json` requires `return_path`, and `schemas/check.json` takes the two new check names. A project moves its `[project] pcb` pin to `"0.13"`. `DESIGN.md`, "Length with via barrels, return paths and `pcb tune`".
 
 - **`[[length]]`** (new section) names nets measured from one part to another, or paths through series parts (`"J1.A6 USB0_DP_C D1 USB0_DP U1"`), a reference, and `max_delta_mm`, `min_mm`, `max_mm` or `max_stub_mm`. **`pcb length`** (new command) gives each member's length pad to pad along its shortest copper path: planar track plus the barrel of each via between the layers it uses, from the board's stackup (warning `stackup-missing` without one), and the copper off that path. Track ends within 5 µm are joined. On am3356-sbc's Stage B board it fails the 21 nets the project's own script failed and no others, and passes every group of the fixed board.
 - **`pcb check`:** `length` finds a member outside its window; `return-path` finds a `[[return_path]]` net's track over no plane copper on a reference layer (via clearance holes left out), or over a split. `pcb quality` lists the return paths (`data.return_path`).

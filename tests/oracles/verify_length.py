@@ -5,6 +5,11 @@ a graph of track ends (ends within 5 um joined), pads and vias, each via a node 
 distance between the layers' copper heights; Dijkstra from the start part's pads to the end part's. The heights come
 from the board's stackup block, read with the tests' own reader, not pcb's.
 
+Limits (review 30, 15): 0.13.0's author wrote it, on the same method as the script `src/length.rs` was made from,
+so the two share blind spots. Two track ends overlapping by 0.02 mm give no length here and 30.0 mm, correct, in pcb;
+a track end on another track's copper off its centre line is joined by neither. Review 30 is its review. It does not
+measure stubs (`max_stub_mm`) or return paths, and nothing independent checks those.
+
 Usage: python3 verify_length.py BOARD SPEC.json
   SPEC: {"members": [{"net": "S", "from": "U1", "to": "U2"}, ...]}
 Prints JSON {"z": {layer: mm}, "lengths": {net: mm or null}, "planar": {net: mm}}.

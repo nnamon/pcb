@@ -2,9 +2,9 @@
 (`return-path`), and `pcb tune`.
 
 Source: am3356-sbc 0.2.0. Its DDR3 nets were matched on planar track length; with the barrels of their vias
-counted, 21 were 1.1 to 2.0 mm outside TI's ±0.635 mm window (am3356-sbc fe7216b, fixed by the project's scripts in
-872e3ab). Both boards are in tests/boards/am3356-sbc. Lengths are checked against tests/oracles/verify_length.py,
-which reads the boards with pcbnew.
+counted, 21 were 1.1 to 2.0 mm from their reference, against TI's ±0.635 mm (am3356-sbc fe7216b, fixed by the
+project's scripts in 872e3ab). Both boards are in tests/boards/am3356-sbc. Lengths are checked against
+tests/oracles/verify_length.py, which reads the boards with pcbnew. Section 6 holds review 30's cases.
 
 Usage: python3 v013_cases.py pcb-binary workdir
 """
@@ -235,6 +235,148 @@ for commit in ("fe7216b", "872e3ab"):
             byg = {m["member"]: m["group"] for m in ms}
             bad = {n: (o["lengths"].get(n), o["lengths"].get(refs[byg[n]])) for n in REFERENCE_FAILS if o["lengths"].get(n) is None or abs(o["lengths"][n] - o["lengths"][refs[byg[n]]]) > 0.635}
             want("am3356-sbc fe7216b: the oracle finds every tuned net within 0.635 mm of its reference", not bad and not o.get("error"), (bad, o.get("error")))
+
+# --- 6. review 30 (docs/reviews/30_0.13.0.md): each finding's input, the outcome it must have
+L = length_board
+
+
+def custom(name, text, groups, extra=""):
+    d = project(name, None, groups, extra=extra)
+    open(os.path.join(d, "board.kicad_pcb"), "w").write(text)
+    json.dump(L.PRO, open(os.path.join(d, "board.kicad_pro"), "w"))
+    return d
+
+
+def parts(nets="RSTPNX"):
+    return L.outline(0, 0, 40, 56) + L.part("U1", 5, [(k, L.ROW[k]) for k in nets]) + L.part("U2", 35, [(k, L.ROW[k]) for k in nets])
+
+
+def tuned(d, unlock=False):
+    """Runs pcb tune to tuned.kicad_pcb; returns the reply and the board it wrote (the .rejected one too), or None."""
+    out = os.path.join(d, "tuned.kicad_pcb")
+    r = run("tune", "--project", d, "-o", out, "--work", os.path.join(d, "w"), *(["--unlock"] if unlock else []))
+    w = r.get("written")
+    return r, (w if w and os.path.exists(w) else None)
+
+
+def measured(d, board):
+    """pcb length of `board` in project d's groups: {member: (mm, problems)}."""
+    shutil.copy(board, os.path.join(d, "board.kicad_pcb"))
+    r = run("length", "--project", d)
+    return {m["member"]: (m["mm"], m["problems"]) for g in r["data"].get("groups", []) for m in g["members"]}
+
+
+def result(r, name):
+    return next((m for m in r["data"].get("members", []) if m["member"] == name), None)
+
+
+yN = L.ROW["N"]
+pair_g = group(["P", "N"], extra='pairs = [["P", "N"]]')
+# source: review 30, 1 (probe.py P5). R 32 mm, window 31 to 33; P 30 mm and N 31.8 mm. Both gain the same, so no gain
+# lands both: N must not be pushed over the top, and tune must not say done
+for name, h in (("tight", 0.9), ("room", 0.65)):
+    body = parts() + L.bumpy("R", 1.0, at=10) + L.straight("P") + L.chain([(5, yN), (30, yN), (30, yN + h), (32, yN + h), (32, yN), (35, yN)], "N")
+    d = custom("r30_pair_" + name, L.HEAD + body + ")\n", pair_g)
+    r, w = tuned(d)
+    after = measured(d, w) if w else {}
+    n_ok = not after or not after["N"][1]
+    if name == "tight":
+        want("tune pair (review 30, 1): a gain that would push the partner out is not made, and the result is not done", r["outcome"] == "rejected" and n_ok and not any(o["net"] == "N" for o in r["data"].get("ops", [])), (r["outcome"], after, [m for m in r["data"].get("members", [])]))
+    else:
+        nres = result(r, "N")
+        want("tune pair (review 30, 1): with room for both, both land in the window, the partner with a result of its own", r["outcome"] == "done" and after and not after["P"][1] and not after["N"][1] and nres and nres["ok"] and abs(nres["after_mm"] - after["N"][0]) < 1e-3, (r["outcome"], after, r["data"].get("members")))
+
+# source: review 30, 2 (probe3.py P9): the partner's track locked, no --unlock: N's copper is left, and its entry is true
+t = L.build("pair").replace(L.straight("N"), L.seg((5, yN), (35, yN), "N", locked=True))
+d = custom("r30_locked_partner", t, pair_g)
+r, w = tuned(d)
+want("tune pair (review 30, 2): a locked partner track is not changed without --unlock", not any(o["net"] == "N" for o in r["data"].get("ops", [])) and "tune-locked" in codes(r) and r["outcome"] == "rejected", (r["outcome"], [o for o in r["data"].get("ops", []) if o["net"] == "N"][:3], codes(r)))
+d2 = custom("r30_locked_partner_unlock", t, pair_g)
+r, w = tuned(d2, unlock=True)
+after = measured(d2, w) if w else {}
+nres = result(r, "N")
+want("tune pair --unlock (review 30, 2): the partner's entry is its length after the change", r["outcome"] == "done" and nres and nres["ok"] and after and abs(nres["after_mm"] - after["N"][0]) < 1e-3, (r["outcome"], nres, after))
+
+
+def seg_dist(a, b, c, d_):
+    def ps(p, a, b):
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        l2 = dx * dx + dy * dy
+        t = 0 if l2 == 0 else max(0, min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2))
+        return ((p[0] - a[0] - t * dx) ** 2 + (p[1] - a[1] - t * dy) ** 2) ** 0.5
+
+    def cross(a, b, c, d_):
+        o = lambda p, q, r: (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
+        return o(a, b, c) * o(a, b, d_) < 0 and o(c, d_, a) * o(c, d_, b) < 0
+    return 0.0 if cross(a, b, c, d_) else min(ps(a, c, d_), ps(b, c, d_), ps(c, a, b), ps(d_, a, b))
+
+
+def segs_of(text, net):
+    return [((float(m[0]), float(m[1])), (float(m[2]), float(m[3])), float(m[4])) for m in re.findall(r'\(segment \(start ([-\d.]+) ([-\d.]+)\) \(end ([-\d.]+) ([-\d.]+)\) \(width ([-\d.]+)\)[^\n]*\(net "' + net + r'"\)', text)]
+
+
+# source: review 30, 3 (probe2.py): the reroute keeps tune.clearance_mm, and each member says what it kept
+for clr in (0.15, 0.4):
+    d = project(f"r30_reroute_{clr}", "reroute", group(["S"], extra=f"tune = {{ clearance_mm = {clr} }}"))
+    r, w = tuned(d)
+    sres = result(r, "S")
+    gap = None
+    if w:
+        txt = open(w).read()
+        x = segs_of(txt, "X")
+        gap = min(seg_dist(a, b, c, e) - wa / 2 - wc / 2 for a, b, wa in segs_of(txt, "S") for c, e, wc in x)
+    rerouted = sres and any("local reroute" in t for t in sres["done"])
+    want(f"tune reroute, clearance_mm = {clr} (review 30, 3): rerouted copper keeps it from X, or there is no reroute", sres and sres.get("clearance_mm") == clr and (not rerouted or (gap is not None and gap >= clr - 1e-4)), (r["outcome"], sres, gap))
+    if clr == 0.15:
+        want("tune reroute, clearance_mm = 0.15 (review 30, 3): a route that keeps it is found", rerouted and r["outcome"] == "done", (r["outcome"], sres, gap))
+
+# source: review 30, 4: pcb check on a board with no stackup says the barrels are guessed
+r = run("check", "--project", dn, "--work", os.path.join(dn, "w"))
+f = [x for x in r["data"].get("findings", []) if x["check"] == "length"]
+want("check (review 30, 4): no stackup is warned, and the length finding says so", "stackup-missing" in codes(r) and f and "no stackup" in f[0]["message"], (codes(r), f))
+r = run("check", "--project", os.path.join(work, "barrel"), "--work", os.path.join(work, "barrel", "w5"))
+want("check (review 30, 4): a board with a stackup has no stackup-missing", "stackup-missing" not in codes(r), codes(r))
+
+# source: review 30, 5 (probe2.py): a window open on one side is aimed inside its edge
+for name, lim, variant in (("min", "min_mm = 31", "short"), ("max", "max_mm = 31", "long")):
+    d = project("r30_only_" + name, variant, f'[[length]]\nname = "g"\nnets = ["S"]\nfrom = "U1"\nto = "U2"\n{lim}\nwhy = "test"\n')
+    r, w = tuned(d)
+    sres = result(r, "S")
+    edge = 31.08 if name == "min" else 30.92
+    want(f"tune {name}_mm only (review 30, 5): done, in the window, not on its narrowed edge", r["outcome"] == "done" and sres and sres["ok"] and abs(sres["after_mm"] - edge) > 0.04, (r["outcome"], sres))
+
+# source: review 30, 6: members left outside are a rejected result; the board is untouched and the result is beside it
+t = L.build("long").replace(L.chain([(5, L.ROW["T"]), (35, L.ROW["T"])], "T"), L.bumpy("T", 1.5, locked=True))
+d = custom("r30_outside", t, group(["S", "T"]))
+before = open(os.path.join(d, "board.kicad_pcb")).read()
+r, w = tuned(d)
+want("tune (review 30, 6): a member left outside rejects the result, written to the .rejected name", r["outcome"] == "rejected" and "tune-incomplete" in codes(r) and w and w.endswith("tuned.rejected.kicad_pcb") and not os.path.exists(os.path.join(d, "tuned.kicad_pcb")) and open(os.path.join(d, "board.kicad_pcb")).read() == before, (r["outcome"], w, codes(r)))
+
+# source: review 30, 7 (probe.py P4): an arc is measured by its radius and angle
+y = L.ROW["S"]
+body = parts() + L.straight("R") + L.seg((5, y), (18, y), "S") + f'  (arc (start 18 {y}) (mid 20 {y - 2}) (end 22 {y}) (width 0.1) (layer "F.Cu") (net "S"))\n' + L.seg((22, y), (35, y), "S")
+d = custom("r30_arc", L.HEAD + body + ")\n", group(["S"], delta=10))
+r = run("length", "--project", d)
+o = oracle(os.path.join(d, "board.kicad_pcb"), ["S"])
+want("length (review 30, 7): a 2 mm half circle counts pi times 2", member(r, "S") and abs(member(r, "S")["mm"] - (26 + 2 * 3.141592653589793)) < 1e-3 and abs(member(r, "S")["mm"] - (o["lengths"].get("S") or -99)) < 2e-3, (member(r, "S"), o))
+
+# source: review 30, 9 (probe.py P6): a via of the plane's own net has no clearance hole in it, so excuses nothing
+body = parts() + L.straight("R") + L.straight("S") + L.zone("GND", "In1.Cu", (1, 15, 20, 25)) + L.zone("GND", "In1.Cu", (20.8, 15, 39, 25)) + L.via((20.4, y + 0.1), "GND")
+d = custom("r30_slot_gnd_via", L.HEAD + body + ")\n", group(["S"]), extra='[[return_path]]\nnets = ["S"]\nlayers = { "F.Cu" = ["In1.Cu"] }\nwhy = "test"\n')
+q = run("quality", "--project", d)
+want("return-path (review 30, 9): a 0.8 mm slot with a GND via in it is 0.8 mm bare", [x["bare_mm"] for x in q["data"].get("return_path", [])] == [0.8], q["data"].get("return_path"))
+
+# source: review 30, 11 (probe.py P7): with no layers, a signal layer's references are the neighbours that hold a fill
+body = parts() + L.straight("R") + L.seg((5, y), (12, y), "S") + L.via((12, y), "S") + L.seg((12, y), (28, y), "S", "In1.Cu") + L.via((28, y), "S") + L.seg((28, y), (35, y), "S") + L.zone("GND", "In2.Cu", (1, 1, 39, 55)) + L.zone("GND", "In1.Cu", (1, 1, 39, 55))
+d = custom("r30_default_refs", L.HEAD + body + ")\n", group(["S"]), extra='[[return_path]]\nnets = ["S"]\nwhy = "test"\n')
+q = run("quality", "--project", d)
+got = sorted((x["layer"], x["reference"], x["bare_mm"]) for x in q["data"].get("return_path", []))
+want("return-path (review 30, 11): In1.Cu is judged against In2.Cu, not the signal layer F.Cu", got == [("F.Cu", "In1.Cu", 0.0), ("In1.Cu", "In2.Cu", 0.0)], got)
+
+# source: review 30, 13: a missing end names the part once
+d = project("r30_no_pad", "reroute", '[[length]]\nname = "g"\nnets = ["S"]\nfrom = "U1"\nto = "U3"\nmax_mm = 99\nwhy = "test"\n')
+r = run("length", "--project", d)
+want("length (review 30, 13): the message for a part with no pad on the net", member(r, "S") and member(r, "S")["problems"] == ["U3 has no pad on S"], member(r, "S"))
 
 print(f"\n{len(fails)} failed" if fails else "\nall passed")
 sys.exit(1 if fails else 0)

@@ -641,7 +641,7 @@ fn length_groups<'a>(p: &'a project::Project, group: Option<&str>) -> Result<Vec
 fn length_warnings(b: &Board, gs: &[&length::Group]) -> Vec<Warning> {
     let mut w = vec![];
     if !length::stack(b).from_stackup {
-        w.push(contract::warn("stackup-missing", "the board has no stackup giving every copper layer a thickness, so each via barrel is the board's thickness shared evenly between its layers; set the stackup in KiCad's Board Setup"));
+        w.push(contract::warn("stackup-missing", length::STACKUP_MISSING));
     }
     for g in gs {
         let (_, none) = length::expand(b, &g.nets);
@@ -702,9 +702,11 @@ fn tune_cmd(proj: &str, group: Option<&str>, nets: &[String], unlock: bool, ops_
     for s in &r.skipped {
         h += &format!("  skipped {s}\n");
     }
-    let rejected = !r.regressions.is_empty();
+    // a member left outside its window is a rejected result, as `pcb length` would call the board (review 30, 6):
+    // the gate writes it to the `.rejected` name and the board is untouched
+    let rejected = !r.regressions.is_empty() || !r.outside.is_empty();
     match (&r.written, ops_out) {
-        (None, _) => h += &format!("{} members outside their window, nothing to change", r.members.len()),
+        (None, _) => h += &format!("{} of {} members still outside their window, nothing to change", r.outside.len(), r.members.len()),
         (Some(f), Some(_)) => h += &format!("{} operations written to {f}; no board written", r.ops.len()),
         (Some(f), None) => {
             h += &format!("{} operations; DRC {} -> {}; wrote {f}", r.ops.len(), r.drc_total_before, r.drc_total_after);

@@ -132,6 +132,12 @@ impl Gate {
     /// Writes the candidate if DRC got no worse, with DRC kinds the owner accepts (`pcb.toml [[drc_allow]]`): a kind and nets that grow by no
     /// more than its `max` is reported in `allowed`, not as a regression.
     pub fn finish_allowing(&self, candidate: &str, out_path: &str, has_zones: bool, allow: &[crate::project::DrcAllow]) -> Result<GateResult> {
+        self.finish_judged(candidate, out_path, has_zones, allow, false)
+    }
+
+    /// As `finish_allowing`, and with `reject` the result is rejected whatever DRC says (the command found it short
+    /// of what was asked: `pcb tune` with members still outside their window), so it goes to the `.rejected` name.
+    pub fn finish_judged(&self, candidate: &str, out_path: &str, has_zones: bool, allow: &[crate::project::DrcAllow], reject: bool) -> Result<GateResult> {
         let cand = self.work.join("candidate.kicad_pcb");
         // zones inside footprints count too (review 9, 2)
         let text = if has_zones || candidate.contains("(zone") {
@@ -165,7 +171,8 @@ impl Gate {
             });
             if ok { allowed.push(w) } else { regressions.push(w) }
         }
-        let dest = if regressions.is_empty() {
+        let reject = reject || !regressions.is_empty();
+        let dest = if !reject {
             out_path.to_string()
         } else {
             let p = Path::new(out_path);
@@ -173,7 +180,7 @@ impl Gate {
         };
         // a rejected result must never land on the input (review 5, 3), nor on the candidate itself
         let same = |a: &Path, b: &Path| a.exists() && b.exists() && std::fs::canonicalize(a).ok() == std::fs::canonicalize(b).ok();
-        if !regressions.is_empty() && same(Path::new(&dest), &self.input) {
+        if reject && same(Path::new(&dest), &self.input) {
             return Err(crate::contract::refused("rejected-onto-input", format!("the result was rejected, and its file name {dest} is the input board; choose another --out")));
         }
         if same(Path::new(&dest), &cand) {

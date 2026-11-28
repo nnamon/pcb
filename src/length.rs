@@ -2,8 +2,8 @@
 //! signal's track.
 //!
 //! Source: am3356-sbc 0.2.0. Its DDR3 nets were matched on planar track length alone, which leaves out the barrel
-//! of each via between the layers the signal uses; with the barrels counted, 21 nets were 1.1 to 2.0 mm outside
-//! TI's ±0.635 mm window (am3356-sbc commit fe7216b, fixed in 872e3ab).
+//! of each via between the layers the signal uses; with the barrels counted, 21 nets were 1.1 to 2.0 mm from
+//! their reference, against TI's ±0.635 mm window (am3356-sbc commit fe7216b, fixed in 872e3ab).
 //!
 //! A net's copper is a graph. Its nodes are track ends (ends within 5 µm of each other are one: a router writes
 //! 54.2 and 54.200096 for one point), a node per pad per copper layer the pad is on, and a node per via per layer its
@@ -194,10 +194,32 @@ pub struct Seg {
 impl Seg {
     pub fn len(&self) -> f64 {
         match &self.arc {
-            Some(p) => p.windows(2).map(|w| dist(w[0], w[1])).sum(),
+            Some(p) => arc_len(p),
             None => dist(self.a, self.b),
         }
     }
+}
+
+/// An arc's length from its radius and angle, through its first, middle and last points (review 30, 7: its 16
+/// chords read a 2 mm half circle 0.010 mm short). The inscribed angle at the middle point, t, gives the radius
+/// |AB| / (2 sin t) and the arc through it 2(pi - t).
+fn arc_len(p: &[P]) -> f64 {
+    let chords: f64 = p.windows(2).map(|w| dist(w[0], w[1])).sum();
+    if p.len() < 3 {
+        return chords;
+    }
+    let (a, m, b) = (p[0], p[p.len() / 2], p[p.len() - 1]);
+    let (u, v) = ((a.0 - m.0, a.1 - m.1), (b.0 - m.0, b.1 - m.1));
+    let (nu, nv) = (u.0.hypot(u.1), v.0.hypot(v.1));
+    if nu < 1e-9 || nv < 1e-9 {
+        return chords;
+    }
+    let t = ((u.0 * v.0 + u.1 * v.1) / (nu * nv)).clamp(-1.0, 1.0).acos();
+    let st = t.sin();
+    if st < 1e-6 {
+        return chords;
+    }
+    dist(a, b) / (2.0 * st) * 2.0 * (std::f64::consts::PI - t)
 }
 
 #[derive(Debug, Clone)]
@@ -651,7 +673,7 @@ pub fn measure(b: &Board, st: &Stack, g: &Group, member: &str) -> Measured {
         let (from, to) = (end_pads(&c, &h.from), end_pads(&c, &h.to));
         if from.is_empty() || to.is_empty() {
             m.mm = None;
-            m.problems.push(format!("{} has no pad of {} on {}", if from.is_empty() { &h.from } else { &h.to }, if from.is_empty() { &h.from } else { &h.to }, h.net));
+            m.problems.push(format!("{} has no pad on {}", if from.is_empty() { &h.from } else { &h.to }, h.net));
             continue;
         }
         match Graph::build(&c, st, b).shortest(&c, &from, &to) {
@@ -768,14 +790,19 @@ pub fn judge(b: &Board, st: &Stack, g: &Group) -> GroupReport {
     GroupReport { name: g.name.clone(), reference: g.reference.clone(), reference_mm: ref_mm, max_delta_mm: g.max_delta_mm, window_mm: win.map(|(a, c)| (r3(a), r3(c))), members: ms, failing, worst_mm: worst.as_ref().map(|w| w.0), worst: worst.map(|w| w.1) }
 }
 
+/// The `stackup-missing` warning's message, for `pcb length`, `pcb tune` and `pcb check`.
+pub const STACKUP_MISSING: &str = "the board has no stackup giving every copper layer a thickness, so each via barrel is the board's thickness shared evenly between its layers; set the stackup in KiCad's Board Setup";
+
 /// `length` findings for `pcb check`: (item, message), one per member with a problem.
 pub fn findings(b: &Board, groups: &[Group]) -> Vec<(String, String)> {
     let st = stack(b);
     let mut out = vec![];
+    // a length that rests on barrels nobody set says so in the finding too (review 30, 4)
+    let guessed = if st.from_stackup { "" } else { ", barrels from the board's thickness shared evenly: no stackup" };
     for g in groups {
         let r = judge(b, &st, g);
         for m in r.members.iter().filter(|m| !m.problems.is_empty()) {
-            let len = m.mm.map(|x| format!("{x} mm ({} planar, {} in {} via barrel(s))", m.planar_mm, m.barrel_mm, m.vias)).unwrap_or_else(|| "no length".into());
+            let len = m.mm.map(|x| format!("{x} mm ({} planar, {} in {} via barrel(s){})", m.planar_mm, m.barrel_mm, m.vias, if m.vias > 0 { guessed } else { "" })).unwrap_or_else(|| "no length".into());
             out.push((format!("{} {}", g.name, m.member), format!("{} {}: {len}; {}", g.name, m.member, m.problems.join("; "))));
         }
     }
@@ -848,12 +875,18 @@ pub fn return_paths(b: &Board, rules: &[ReturnPath]) -> Vec<(PlaneGap, f64)> {
     let st = stack(b);
     let mut fills: BTreeMap<String, Vec<PolyIndex>> = BTreeMap::new();
     let mut need: BTreeSet<String> = BTreeSet::new();
+    // a layer with a filled zone of any net: a plane, so a reference by default
+    let filled: BTreeSet<&str> = b.zones.iter().filter(|z| !z.net.is_empty()).flat_map(|z| z.filled.iter().filter(|(_, p)| p.len() >= 3).map(|(l, _)| l.as_str())).collect();
     let refs_of = |r: &ReturnPath, layer: &str| -> Vec<String> {
         match &r.layers {
             Some(m) => m.get(layer).cloned().unwrap_or_default(),
             None => {
+                // the neighbours that hold a fill; a signal layer beside it is no reference (review 30, 11). With
+                // neither holding one, both, so a track with no plane at all is still bare
                 let Some(i) = st.index(layer) else { return vec![] };
-                [i.checked_sub(1), Some(i + 1)].into_iter().flatten().filter_map(|k| st.layers.get(k).cloned()).collect()
+                let next: Vec<String> = [i.checked_sub(1), Some(i + 1)].into_iter().flatten().filter_map(|k| st.layers.get(k).cloned()).collect();
+                let planes: Vec<String> = next.iter().filter(|l| filled.contains(l.as_str())).cloned().collect();
+                if planes.is_empty() { next } else { planes }
             }
         }
     };
@@ -870,11 +903,15 @@ pub fn return_paths(b: &Board, rules: &[ReturnPath]) -> Vec<(PlaneGap, f64)> {
         }
     }
     let vias: Vec<P> = b.vias.iter().map(|v| (v.x, v.y)).collect();
+    let via_net: Vec<&str> = b.vias.iter().map(|v| v.net.as_str()).collect();
     let mut out = vec![];
     for r in rules {
         let (nets, _) = expand(b, &r.nets);
         let anti = r.antipad_mm.unwrap_or(0.45);
         let max_bare = r.max_bare_mm.unwrap_or(0.05);
+        // a via has a clearance hole only in another net's plane: one of a fill's own net on that layer is joined to
+        // it and excuses nothing (review 30, 9)
+        let plane_nets: BTreeMap<&String, BTreeSet<&str>> = fills.iter().map(|(l, fs)| (l, fs.iter().map(|p| p.net.as_str()).collect())).collect();
         let mut acc: BTreeMap<(String, String, String), (f64, f64, BTreeSet<String>)> = BTreeMap::new();
         let runs = b.tracks.iter().map(|t| (&t.net, &t.layer, vec![(t.x0, t.y0), (t.x1, t.y1)])).chain(b.arcs.iter().map(|a| (&a.net, &a.layer, a.pts.clone())));
         for (net, layer, pts) in runs {
@@ -889,10 +926,11 @@ pub fn return_paths(b: &Board, rules: &[ReturnPath]) -> Vec<(PlaneGap, f64)> {
                 for i in 0..k {
                     let f = (i as f64 + 0.5) / k as f64;
                     let q = (a.0 + (c.0 - a.0) * f, a.1 + (c.1 - a.1) * f);
-                    if vias.iter().any(|v| dist(*v, q) < anti) {
-                        continue;
-                    }
+                    let near: Vec<usize> = (0..vias.len()).filter(|&k| dist(vias[k], q) < anti).collect();
                     for rl in &refs {
+                        if near.iter().any(|&k| !plane_nets.get(rl).is_some_and(|n| n.contains(via_net[k]))) {
+                            continue;
+                        }
                         let hit: Vec<&String> = fills.get(rl).map(|fs| fs.iter().filter(|p| p.contains(q)).map(|p| &p.net).collect()).unwrap_or_default();
                         let e = acc.entry((net.clone(), layer.clone(), rl.clone())).or_default();
                         e.0 += len / k as f64;
