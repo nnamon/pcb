@@ -25,6 +25,9 @@
 //! - **thermal-vias** (0.9.0): an IC's or transistor's thermal pad with no via in it.
 //! - **silk-owner** (M5a): a footprint's reference, shown on the silkscreen, sits nearer another part's pads than
 //!   its own (GUIDELINES check 15). Designators drawn as artwork (`[[text]]`, a project's own legend) are not read.
+//! - **length** (0.13.0): a `[[length]]` member outside its group's window, measured pad to pad with the via
+//!   barrels between the layers its path uses (`length.rs`).
+//! - **return-path** (0.13.0): a `[[return_path]]` net's track with no fill on its reference layer, or over a split.
 //! - **edge-setting** (M5a): an outline with arcs and a board copper-to-edge setting under the fab file's value for it.
 //!
 //! A finding a `[[waiver]]` names (check, item, up to `max`) is listed with the waiver's reason and does not fail.
@@ -92,6 +95,8 @@ fn fix_of(check: &str, item: &str) -> Option<String> {
         "circuit" => "fix the schematic, then pcb sync; or waive it with the reason it does not apply".into(),
         "thermal-vias" => "pcb edit: `add_via` ops inside the pad, clear of its paste windows".into(),
         "via-current" => "pcb edit: add vias beside this one (`add_via` ops), each joined to the same copper on both layers".into(),
+        "length" => format!("pcb tune --group {first}; pcb length --group {first} shows every member"),
+        "return-path" => "move the track over its plane, or close the gap in the plane under it".into(),
         "edge-setting" => "set board.design_settings.rules.min_copper_edge_clearance in the .kicad_pro, then pcb zone".into(),
         _ => return None,
     })
@@ -608,6 +613,15 @@ pub fn run_with(l: &Loaded, work: &Path, fab_read_back: bool) -> Result<Report> 
     let amps: std::collections::BTreeMap<String, f64> = p.nets.iter().filter_map(|(n, r)| Some((n.clone(), r.current_a?))).collect();
     for (item, msg) in crate::copper::via_current(&b, &amps, &carries) {
         add("via-current", item, 1, msg);
+    }
+
+    // length: [[length]] members against their group's reference and limits, via barrels counted (length.rs)
+    for (item, msg) in crate::length::findings(&b, &p.length) {
+        add("length", item, 1, msg);
+    }
+    // return-path: [[return_path]] nets' track with no plane beside it, or crossing a split
+    for (item, msg) in crate::length::plane_findings(&b, &p.return_path) {
+        add("return-path", item, 1, msg);
     }
 
     // side, paste

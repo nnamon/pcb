@@ -142,6 +142,8 @@ pub struct Zone {
     pub filled: Vec<(String, Vec<(f64, f64)>)>,
     /// A rule area that forbids vias.
     pub forbids_vias: bool,
+    /// A rule area that forbids tracks (0.13.0: `pcb tune` keeps out of it).
+    pub forbids_tracks: bool,
     /// Fill priority (KiCad's, 0 when the file gives none).
     pub priority: u32,
 }
@@ -313,8 +315,9 @@ fn parse_zone(n: &Node, owner: Option<String>, origin: (f64, f64)) -> Zone {
     let filled = n.find_all("filled_polygon").map(|f| (f.find("layer").and_then(|l| l.arg(1)).unwrap_or("").to_string(), pts(f))).collect();
     let net = n.find("net").and_then(|x| x.arg(1)).unwrap_or("").to_string();
     let forbids_vias = n.find("keepout").and_then(|k| k.find("vias")).and_then(|v| v.arg(1)) == Some("not_allowed");
+    let forbids_tracks = n.find("keepout").and_then(|k| k.find("tracks")).and_then(|v| v.arg(1)) == Some("not_allowed");
     let priority = n.find("priority").and_then(|p| p.num(1)).unwrap_or(0.0) as u32;
-    Zone { net, layers, outline, holes, settings: zone_canon(n, origin), owner, filled, forbids_vias, priority }
+    Zone { net, layers, outline, holes, settings: zone_canon(n, origin), owner, filled, forbids_vias, forbids_tracks, priority }
 }
 
 /// Points along a three-point arc (start, mid, end), 16 segments; a straight line if the points are collinear.

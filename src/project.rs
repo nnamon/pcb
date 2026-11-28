@@ -81,6 +81,12 @@ pub struct Project {
     /// The finish the board is ordered with: the order options `pcb release` prints and the look `pcb render --look`
     /// shows, from one place.
     pub finish: Option<Finish>,
+    /// Nets and paths whose routed lengths must agree (0.13.0, `pcb length`, `pcb tune`; `length` findings).
+    #[serde(default)]
+    pub length: Vec<crate::length::Group>,
+    /// Nets whose track must have plane copper beside it (0.13.0; `return-path` findings).
+    #[serde(default)]
+    pub return_path: Vec<crate::length::ReturnPath>,
 }
 
 /// The fab's mask colours, silkscreen colours and copper finishes (JLCPCB's order options).
@@ -900,6 +906,67 @@ pub fn check(p: &Project) -> Vec<String> {
             e.push(format!("nets.{name}: class is critical, power or signal"));
         }
     }
+    let mut lnames = std::collections::BTreeSet::new();
+    for g in &p.length {
+        let who = format!("length {:?}", g.name);
+        if g.name.trim().is_empty() || !lnames.insert(g.name.clone()) {
+            e.push(format!("{who}: every [[length]] needs a name of its own"));
+        }
+        if g.why.trim().is_empty() {
+            e.push(format!("{who}: needs a why"));
+        }
+        if g.nets.is_empty() && g.paths.is_empty() {
+            e.push(format!("{who}: names no nets and no paths"));
+        }
+        if !g.nets.is_empty() && (g.from.is_none() || g.to.is_none()) {
+            e.push(format!("{who}: nets are measured from and to parts; give from and to"));
+        }
+        for m in &g.paths {
+            if let Err(x) = crate::length::hops(g, m) {
+                e.push(x);
+            }
+        }
+        for (k, v) in [("max_delta_mm", g.max_delta_mm), ("min_mm", g.min_mm), ("max_mm", g.max_mm), ("max_stub_mm", g.max_stub_mm)] {
+            if v.is_some_and(|v| !(v.is_finite() && v >= 0.0)) {
+                e.push(format!("{who}: {k} must be a number of 0 or more"));
+            }
+        }
+        if g.max_delta_mm.is_none() && g.min_mm.is_none() && g.max_mm.is_none() && g.max_stub_mm.is_none() {
+            e.push(format!("{who}: gives no limit (max_delta_mm, min_mm, max_mm or max_stub_mm), so nothing would be judged"));
+        }
+        if let Some(r) = &g.reference
+            && r.split_whitespace().count() > 1 && !g.paths.contains(r) {
+            e.push(format!("{who}: reference {r:?} is a path, and not one of its paths"));
+        }
+        for pr in &g.pairs {
+            if pr[0] == pr[1] {
+                e.push(format!("{who}: pair {:?} names one net twice", pr[0]));
+            }
+        }
+        if let Some(t) = &g.tune {
+            for (k, v) in [("margin_mm", t.margin_mm), ("max_bump_mm", t.max_bump_mm)] {
+                if v.is_some_and(|v| !(v.is_finite() && v >= 0.0)) {
+                    e.push(format!("{who}: tune.{k} must be a number of 0 or more"));
+                }
+            }
+            if t.clearance_mm.is_some_and(|v| !(v.is_finite() && v > 0.0)) {
+                e.push(format!("{who}: tune.clearance_mm must be above 0"));
+            }
+            if t.layers.as_ref().is_some_and(|l| l.is_empty()) {
+                e.push(format!("{who}: tune.layers is empty"));
+            }
+        }
+    }
+    for (k, r) in p.return_path.iter().enumerate() {
+        if r.nets.is_empty() || r.why.trim().is_empty() {
+            e.push(format!("return_path[{k}]: needs nets and a why"));
+        }
+        for (key, v) in [("antipad_mm", r.antipad_mm), ("max_bare_mm", r.max_bare_mm)] {
+            if v.is_some_and(|v| !(v.is_finite() && v >= 0.0)) {
+                e.push(format!("return_path[{k}]: {key} must be a number of 0 or more"));
+            }
+        }
+    }
     for n in &p.near {
         if !(n.max_mm > 0.0) || n.why.trim().is_empty() || n.to.split_once('.').is_none_or(|(r, q)| r.is_empty() || q.is_empty()) {
             e.push(format!("near {:?}: needs to = \"REF.PAD\", max_mm over 0 and a why", n.part));
@@ -914,9 +981,9 @@ pub fn check(p: &Project) -> Vec<String> {
         }
     }
     for w in &p.waiver {
-        if !matches!(w.check.as_str(), "drc" | "width-current" | "side" | "paste" | "testpoint" | "silk" | "ring" | "dfm" | "via-in-pad" | "paste-unassembled" | "cpl-bottom" | "edge-setting" | "near" | "edge" | "quality" | "silk-owner" | "erc" | "circuit" | "via-current" | "thermal-vias") {
+        if !matches!(w.check.as_str(), "drc" | "width-current" | "side" | "paste" | "testpoint" | "silk" | "ring" | "dfm" | "via-in-pad" | "paste-unassembled" | "cpl-bottom" | "edge-setting" | "near" | "edge" | "quality" | "silk-owner" | "erc" | "circuit" | "via-current" | "thermal-vias" | "length" | "return-path") {
             // `spec` takes no waiver: a board the Economic service refuses is ordered with service = "standard"
-            e.push(format!("waiver {:?}: check is drc, width-current, side, paste, testpoint, silk, ring, dfm, via-in-pad, paste-unassembled, cpl-bottom, edge-setting, near, edge, quality, silk-owner, erc, circuit, via-current or thermal-vias", w.item));
+            e.push(format!("waiver {:?}: check is drc, width-current, side, paste, testpoint, silk, ring, dfm, via-in-pad, paste-unassembled, cpl-bottom, edge-setting, near, edge, quality, silk-owner, erc, circuit, via-current, thermal-vias, length or return-path", w.item));
         }
         if w.item.trim().is_empty() || w.why.trim().is_empty() {
             e.push(format!("waiver {:?}: needs an item and a why", w.item));
@@ -983,6 +1050,33 @@ pub fn check_against(p: &Project, b: &Board) -> Vec<Warning> {
     for n in p.nets.keys() {
         if !b.nets.contains(n) {
             add(format!("nets.{n}: no such net on the board"));
+        }
+    }
+    for g in &p.length {
+        let (_, none) = crate::length::expand(b, &g.nets);
+        for n in none {
+            add(format!("length {:?}: {n} matches no net", g.name));
+        }
+        for end in g.from.iter().chain(g.to.iter()) {
+            if !has_ref(end.split('.').next().unwrap_or("")) {
+                add(format!("length {:?}: no footprint {end}", g.name));
+            }
+        }
+        if let Some(t) = &g.tune {
+            for l in t.layers.iter().flatten().filter(|l| !has_layer(l)) {
+                add(format!("length {:?}: tune.layers names {l}, not a copper layer of the board", g.name));
+            }
+        }
+    }
+    for (k, r) in p.return_path.iter().enumerate() {
+        let (_, none) = crate::length::expand(b, &r.nets);
+        for n in none {
+            add(format!("return_path[{k}]: {n} matches no net"));
+        }
+        for (l, refs) in r.layers.iter().flatten() {
+            for x in std::iter::once(l).chain(refs.iter()).filter(|x| !has_layer(x)) {
+                add(format!("return_path[{k}]: {x} is not a copper layer of the board"));
+            }
         }
     }
     if let Some(a) = &p.assembly {

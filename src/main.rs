@@ -19,6 +19,8 @@ mod gates;
 mod gerber;
 mod gate;
 mod kicad;
+mod length;
+mod tune;
 mod netlist;
 mod parts;
 mod paste;
@@ -314,6 +316,43 @@ enum Cmd {
         #[arg(long, default_value_t = 8)]
         top: usize,
     },
+    /// Routed length of each member of the [[length]] groups in pcb.toml, pad to pad along the shortest copper
+    /// path, with the via barrels between the layers it uses (from the board's stackup), the copper off that path,
+    /// and each member against its group's reference and limits. Rejected when a member is outside them
+    Length {
+        /// pcb.toml, or the folder holding it.
+        #[arg(long, default_value = ".")]
+        project: String,
+        /// Only this group (its name in pcb.toml)
+        #[arg(long)]
+        group: Option<String>,
+    },
+    /// Bring the members of the [[length]] groups into their windows: lower or shorten an over-long member's
+    /// serpentines, straighten a run or a layer excursion, reroute a short stretch, or add serpentines to a short
+    /// member. Changes only the members' own copper, keeps other nets' copper at the clearance, measures every
+    /// change, and writes the result through pcb edit's checks and the gate
+    Tune {
+        /// pcb.toml, or the folder holding it.
+        #[arg(long, default_value = ".")]
+        project: String,
+        /// Only this group (its name in pcb.toml)
+        #[arg(long)]
+        group: Option<String>,
+        /// Only these members
+        #[arg(long, value_delimiter = ',')]
+        nets: Vec<String>,
+        /// Change locked tracks and vias of the members; what replaces them is locked too
+        #[arg(long)]
+        unlock: bool,
+        /// Write the edit operations to this file (pcb edit's format) and stop: no board is written
+        #[arg(long)]
+        ops_out: Option<String>,
+        #[arg(long, default_value = "pcb_work/tune")]
+        work: String,
+        /// Output board (default: overwrite the project's board)
+        #[arg(short, long)]
+        out: Option<String>,
+    },
     /// The project's state: version against VERSION and TAGS.tsv, gates, decisions, the board, its DRC, and
     /// anything in pcb.toml that is wrong or does not match the board. The first command to run in a session.
     Status {
@@ -505,6 +544,8 @@ fn command_name(c: &Cmd) -> &'static str {
         Cmd::Diff { .. } => "diff",
         Cmd::Status { .. } => "status",
         Cmd::Quality { .. } => "quality",
+        Cmd::Length { .. } => "length",
+        Cmd::Tune { .. } => "tune",
         Cmd::Zone { .. } => "zone",
         Cmd::CompareGerbers { .. } => "compare-gerbers",
         Cmd::Art { .. } => "art",
@@ -582,6 +623,105 @@ fn main() {
         eprintln!("{human}");
     }
     std::process::exit(outcome.exit_code());
+}
+
+/// The project's [[length]] groups, or the one named.
+fn length_groups<'a>(p: &'a project::Project, group: Option<&str>) -> Result<Vec<&'a length::Group>> {
+    if p.length.is_empty() {
+        return Err(contract::refused("config", "pcb.toml has no [[length]] groups"));
+    }
+    let gs: Vec<&length::Group> = p.length.iter().filter(|g| group.is_none_or(|n| g.name == n)).collect();
+    if gs.is_empty() {
+        return Err(contract::refused("usage", format!("no [[length]] group {:?}; pcb.toml has {}", group.unwrap_or(""), p.length.iter().map(|g| g.name.as_str()).collect::<Vec<_>>().join(", "))));
+    }
+    Ok(gs)
+}
+
+/// Warnings for a board's stackup and a group's names: what the lengths rest on.
+fn length_warnings(b: &Board, gs: &[&length::Group]) -> Vec<Warning> {
+    let mut w = vec![];
+    if !length::stack(b).from_stackup {
+        w.push(contract::warn("stackup-missing", "the board has no stackup giving every copper layer a thickness, so each via barrel is the board's thickness shared evenly between its layers; set the stackup in KiCad's Board Setup"));
+    }
+    for g in gs {
+        let (_, none) = length::expand(b, &g.nets);
+        if !none.is_empty() {
+            w.push(contract::warn("length-unmatched", format!("[[length]] {}: {} match no net on the board", g.name, none.join(", "))));
+        }
+    }
+    w
+}
+
+fn length_report(proj: &str, group: Option<&str>) -> Result<Reply> {
+    let l = project::load(&project::locate(proj))?;
+    let problems = project::check(&l.project);
+    if !problems.is_empty() {
+        return Err(contract::refused("config", format!("{} problem(s) in {}: {}", problems.len(), l.path.display(), problems.join("; "))));
+    }
+    let b = board::Board::load(&l.board_path().to_string_lossy())?;
+    let gs = length_groups(&l.project, group)?;
+    let st = length::stack(&b);
+    let reports: Vec<length::GroupReport> = gs.iter().map(|g| length::judge(&b, &st, g)).collect();
+    let mut h = String::new();
+    for r in &reports {
+        let lim = match (&r.reference, r.max_delta_mm, r.window_mm) {
+            (Some(x), Some(d), _) => format!("±{d} mm of {x}{}", r.reference_mm.map(|m| format!(" ({m} mm)")).unwrap_or_default()),
+            (None, Some(d), _) => format!("within {d} mm of each other"),
+            (_, None, Some((lo, hi))) => format!("{lo} to {hi} mm"),
+            _ => "no limit".into(),
+        };
+        h += &format!("{}: {} members, {} failing; limit {lim}{}\n", r.name, r.members.len(), r.failing, r.worst_mm.map(|w| format!("; worst {w} mm ({})", r.worst.clone().unwrap_or_default())).unwrap_or_default());
+        for m in &r.members {
+            let len = m.mm.map(|x| format!("{x:>8.3} mm  {:>7.3} planar + {:.3} in {} via(s)", m.planar_mm, m.barrel_mm, m.vias)).unwrap_or_else(|| "      no length".into());
+            let d = m.delta_mm.map(|d| format!("  Δ {d:+.3}")).unwrap_or_default();
+            let stub = if m.stub_mm > 0.05 { format!("  {} mm off the path", m.stub_mm) } else { String::new() };
+            h += &format!("  {} {:<12} {len}{d}{stub}{}\n", if m.problems.is_empty() { "ok  " } else { "FAIL" }, m.member, if m.problems.is_empty() { String::new() } else { format!("  ({})", m.problems.join("; ")) });
+        }
+    }
+    let failing: usize = reports.iter().map(|r| r.failing).sum();
+    let warnings = length_warnings(&b, &gs);
+    let data = json!({ "groups": reports, "failing": failing, "stackup": { "layers": st.layers, "z_mm": st.z.iter().map(|z| length::r3(*z * 10.0) / 10.0).collect::<Vec<_>>(), "from_stackup": st.from_stackup } });
+    Ok(Reply { outcome: if failing == 0 { Outcome::Done } else { Outcome::Rejected }, error: None, written: None, warnings, human: h.trim_end().to_string(), data })
+}
+
+fn tune_cmd(proj: &str, group: Option<&str>, nets: &[String], unlock: bool, ops_out: Option<&str>, work: &str, out: Option<&str>) -> Result<Reply> {
+    let l = project::load(&project::locate(proj))?;
+    let problems = project::check(&l.project);
+    if !problems.is_empty() {
+        return Err(contract::refused("config", format!("{} problem(s) in {}: {}", problems.len(), l.path.display(), problems.join("; "))));
+    }
+    let gs = length_groups(&l.project, group)?;
+    let out = out.map(String::from).unwrap_or_else(|| l.board_path().to_string_lossy().to_string());
+    let b = board::Board::load(&l.board_path().to_string_lossy())?;
+    let mut warnings = length_warnings(&b, &gs);
+    let r = tune::run(&l, &gs, &tune::Opts { nets, unlock }, ops_out, &out, std::path::Path::new(work))?;
+    let mut h = String::new();
+    for m in &r.members {
+        h += &format!("  {} {} {}: {} -> {} mm (window {} to {}){}\n", if m.ok { "ok  " } else { "LEFT" }, m.group, m.member, m.before_mm.map(|x| x.to_string()).unwrap_or("-".into()), m.after_mm.map(|x| x.to_string()).unwrap_or("-".into()), m.window_mm.0, m.window_mm.1, if m.done.is_empty() { "; nothing found that fits".to_string() } else { format!("; {}", m.done.join("; ")) });
+    }
+    for s in &r.skipped {
+        h += &format!("  skipped {s}\n");
+    }
+    let rejected = !r.regressions.is_empty();
+    match (&r.written, ops_out) {
+        (None, _) => h += &format!("{} members outside their window, nothing to change", r.members.len()),
+        (Some(f), Some(_)) => h += &format!("{} operations written to {f}; no board written", r.ops.len()),
+        (Some(f), None) => {
+            h += &format!("{} operations; DRC {} -> {}; wrote {f}", r.ops.len(), r.drc_total_before, r.drc_total_after);
+            for g in &r.regressions {
+                h += &format!("\n  worse: {g}");
+            }
+        }
+    }
+    if !r.outside.is_empty() {
+        warnings.push(contract::warn("tune-incomplete", format!("still outside the window: {}", r.outside.join(", "))));
+    }
+    if !unlock && b.tracks.iter().any(|t| t.locked && gs.iter().any(|g| length::members(&b, g).contains(&t.net))) {
+        warnings.push(contract::warn("tune-locked", "some members' tracks are locked and were left as they are; --unlock lets pcb tune change them (what replaces them is locked)"));
+    }
+    warnings.extend(r.allowed.iter().map(|a| contract::warn("drc-allowed", format!("{a} (within pcb.toml drc_allow)"))));
+    let written = if ops_out.is_some() { None } else { r.written.clone() };
+    Ok(Reply { outcome: if rejected { Outcome::Rejected } else { Outcome::Done }, error: None, written, warnings, human: h.trim_end().to_string(), data: serde_json::to_value(&r)? })
 }
 
 fn run(cli: Cli) -> Result<Reply> {
@@ -896,6 +1036,8 @@ fn run(cli: Cli) -> Result<Reply> {
             })
         }
         Cmd::Status { project: proj, no_drc, work } => status(&proj, no_drc, &work),
+        Cmd::Length { project: proj, group } => length_report(&proj, group.as_deref()),
+        Cmd::Tune { project: proj, group, nets, unlock, ops_out, work, out } => tune_cmd(&proj, group.as_deref(), &nets, unlock, ops_out.as_deref(), &work, out.as_deref()),
         Cmd::Quality { project: proj, top } => {
             let l = project::load(&project::locate(&proj))?;
             let b = board::Board::load(&l.board_path().to_string_lossy())?;
@@ -923,6 +1065,7 @@ fn run(cli: Cli) -> Result<Reply> {
             list("long thin nets with 8 or more pads (a rail routed as a signal?):", pw.iter().map(|n| format!("{} {} mm, narrowest {} mm, {} pads{}", n.net, n.length_mm, n.narrowest_mm, n.pads, if n.power { "" } else { "; not marked power in pcb.toml" })).collect());
             list("top tracks directly over a bottom track of another net:", r.broadside.iter().filter(|x| x.mm >= 3.0).map(|x| format!("{} over {}: {} mm", x.top, x.bottom, x.mm)).collect());
             list("critical nets' outer track with no ground fill beneath:", r.unreferenced.iter().map(|x| format!("{}: {} of {} mm", x.net, x.bare_mm, x.track_mm)).collect());
+            list("[[return_path]] track with no fill beneath, or over a split:", r.return_path.iter().filter(|x| x.bare_mm > 0.0 || x.planes.len() > 1).map(|x| format!("{} on {} over {}: {} of {} mm bare; planes {}", x.net, x.layer, x.reference, x.bare_mm, x.track_mm, x.planes.join(", "))).collect());
             list("pours:", r.pours.iter().map(|x| format!("{} {}: {} pieces, {} small, largest {} mm²", x.net, x.layer, x.pieces, x.small, x.largest_mm2)).collect());
             if l.project.quality.is_none() {
                 h += "no [quality] limits in pcb.toml: nothing here fails pcb check\n";

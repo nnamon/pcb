@@ -82,6 +82,9 @@ pub struct Report {
     pub vias: usize,
     /// Critical nets' outer-layer track and how much of it has no ground fill on the next layer in.
     pub unreferenced: Vec<Unreferenced>,
+    /// `[[return_path]]` nets (0.13.0): per net, signal layer and reference layer, the track with no fill beneath
+    /// and the plane nets it runs over.
+    pub return_path: Vec<crate::length::PlaneGap>,
     /// What is over a limit in `[quality]`: (item, message).
     pub over: Vec<(String, String)>,
 }
@@ -276,6 +279,7 @@ pub fn run(b: &Board, p: &Project) -> Report {
             rep.unreferenced.push(Unreferenced { net: net.clone(), track_mm, bare_mm });
         }
     }
+    rep.return_path = crate::length::return_paths(b, &p.return_path).into_iter().map(|(g, _)| g).collect();
     rep.total_track_mm = r1(rep.total_track_mm);
     rep.over = over;
     rep

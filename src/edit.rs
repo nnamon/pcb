@@ -33,6 +33,9 @@ pub enum Op {
         free_start: bool,
         #[serde(default)]
         free_end: bool,
+        /// The new tracks are locked (0.13.0: `pcb tune` locks what replaces locked copper).
+        #[serde(default)]
+        locked: bool,
     },
     /// A through via, F.Cu to B.Cu.
     AddVia {
@@ -43,6 +46,8 @@ pub enum Op {
         /// The via may touch no copper of its net.
         #[serde(default)]
         free: bool,
+        #[serde(default)]
+        locked: bool,
     },
     /// Move the via of `net` at `at` to `to`.
     MoveVia {
@@ -417,7 +422,7 @@ pub fn apply(b: &Board, ops: &[Op]) -> Result<(String, Vec<String>)> {
             if inside(p) { Ok(()) } else { Err(refused("edit-op", format!("operation {i}: {} is outside the board", p2(p)))) }
         };
         match op {
-            Op::AddTrack { net, layer, width, points, free_start, free_end } => {
+            Op::AddTrack { net, layer, width, points, free_start, free_end, locked } => {
                 check_net(net)?;
                 check_layer(layer)?;
                 if points.len() < 2 || !(*width > 0.0 && width.is_finite()) {
@@ -431,8 +436,8 @@ pub fn apply(b: &Board, ops: &[Op]) -> Result<(String, Vec<String>)> {
                         return Err(refused("edit-op", format!("operation {i}: two points in a row are the same, {}", p2(w[0]))));
                     }
                     appended.push_str(&format!(
-                        "  (segment (start {} {}) (end {} {}) (width {}) (layer {}) (net {}))\n",
-                        n(w[0][0]), n(w[0][1]), n(w[1][0]), n(w[1][1]), n(*width), sexpr::quote(layer), sexpr::quote(net)
+                        "  (segment (start {} {}) (end {} {}) (width {}){} (layer {}) (net {}))\n",
+                        n(w[0][0]), n(w[0][1]), n(w[1][0]), n(w[1][1]), n(*width), if *locked { " (locked yes)" } else { "" }, sexpr::quote(layer), sexpr::quote(net)
                     ));
                 }
                 let l = points[points.len() - 1];
@@ -445,15 +450,15 @@ pub fn apply(b: &Board, ops: &[Op]) -> Result<(String, Vec<String>)> {
                 }
                 lines.push(format!("{i}: add_track {net} on {layer}, {} segment(s) at {} mm", points.len() - 1, n(*width)));
             }
-            Op::AddVia { net, at, size, drill, free } => {
+            Op::AddVia { net, at, size, drill, free, locked } => {
                 check_net(net)?;
                 check_in(*at)?;
                 if !(*size > *drill && *drill > 0.0 && size.is_finite()) {
                     return Err(refused("edit-op", format!("operation {i}: add_via needs size above drill above 0")));
                 }
                 appended.push_str(&format!(
-                    "  (via (at {} {}) (size {}) (drill {}) (layers \"F.Cu\" \"B.Cu\") (net {}))\n",
-                    n(at[0]), n(at[1]), n(*size), n(*drill), sexpr::quote(net)
+                    "  (via (at {} {}) (size {}) (drill {}){} (layers \"F.Cu\" \"B.Cu\") (net {}))\n",
+                    n(at[0]), n(at[1]), n(*size), n(*drill), if *locked { " (locked yes)" } else { "" }, sexpr::quote(net)
                 ));
                 if *free {
                     free_pts.push((net.clone(), (at[0], at[1])));
