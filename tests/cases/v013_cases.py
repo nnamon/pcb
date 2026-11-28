@@ -53,7 +53,7 @@ def project(name, variant, groups, layers=4, fab="jlcpcb-4layer-1.6mm", extra=""
     os.makedirs(d, exist_ok=True)
     if variant:
         subprocess.run([sys.executable, os.path.join(here, "..", "lib", "length_board.py"), variant, os.path.join(d, "board.kicad_pcb")], check=True)
-    open(os.path.join(d, "pcb.toml"), "w").write(f'schema = 1\n[project]\nname = "len"\nversion = "0.1.0"\nboard = "board.kicad_pcb"\nlayers = {layers}\nfab = "{fab}"\npcb = "0.13"\n\n{groups}\n{extra}')
+    open(os.path.join(d, "pcb.toml"), "w").write(f'schema = 1\n[project]\nname = "len"\nversion = "0.1.0"\nboard = "board.kicad_pcb"\nlayers = {layers}\nfab = "{fab}"\npcb = "0.14"\n\n{groups}\n{extra}')
     return d
 
 
@@ -282,6 +282,13 @@ for name, h in (("tight", 0.9), ("room", 0.65)):
     n_ok = not after or not after["N"][1]
     if name == "tight":
         want("tune pair (review 30, 1): a gain that would push the partner out is not made, and the result is not done", r["outcome"] == "rejected" and n_ok and not any(o["net"] == "N" for o in r["data"].get("ops", [])), (r["outcome"], after, [m for m in r["data"].get("members", [])]))
+        # source: review 31, 3 (mine.py M4): P's entry says why nothing was done, with the gain that would land both
+        pres = result(r, "P")
+        want("tune pair (review 31, 3): the member's entry gives the coupled gain that lands both, and that none fits", pres and any("a coupled gain of 1.08 to 1.12 mm lands both it and N; none fits" in t for t in pres["done"]), pres)
+        d = custom("r31_pair_tight_nfirst", L.HEAD + body + ")\n", group(["N", "P"], extra='pairs = [["N", "P"]]'))
+        r, w = tuned(d)
+        pres = result(r, "P")
+        want("tune pair (review 31, 3): the same with N listed first", r["outcome"] == "rejected" and pres and any("a coupled gain of 1.08 to 1.12 mm lands both it and N; none fits" in t for t in pres["done"]), (r["outcome"], pres))
     else:
         nres = result(r, "N")
         want("tune pair (review 30, 1): with room for both, both land in the window, the partner with a result of its own", r["outcome"] == "done" and after and not after["P"][1] and not after["N"][1] and nres and nres["ok"] and abs(nres["after_mm"] - after["N"][0]) < 1e-3, (r["outcome"], after, r["data"].get("members")))
@@ -360,11 +367,29 @@ r = run("length", "--project", d)
 o = oracle(os.path.join(d, "board.kicad_pcb"), ["S"])
 want("length (review 30, 7): a 2 mm half circle counts pi times 2", member(r, "S") and abs(member(r, "S")["mm"] - (26 + 2 * 3.141592653589793)) < 1e-3 and abs(member(r, "S")["mm"] - (o["lengths"].get("S") or -99)) < 2e-3, (member(r, "S"), o))
 
-# source: review 30, 9 (probe.py P6): a via of the plane's own net has no clearance hole in it, so excuses nothing
-body = parts() + L.straight("R") + L.straight("S") + L.zone("GND", "In1.Cu", (1, 15, 20, 25)) + L.zone("GND", "In1.Cu", (20.8, 15, 39, 25)) + L.via((20.4, y + 0.1), "GND")
+# source: review 30, 9 (probe.py P6): a via of the plane's own net has no clearance hole in it, so excuses nothing.
+# Changed in 0.14.0 (review 31, 2): a via counts as joined only where a fill of its net holds its centre, so the case
+# gives the GND via the fill KiCad pours round a joined via (0.4 by 0.24 mm, clear of S's track); 0.13.1's board had
+# none, and its GND via now reads as one with a clearance hole, like P6's X via
+body = parts() + L.straight("R") + L.straight("S") + L.zone("GND", "In1.Cu", (1, 15, 20, 25)) + L.zone("GND", "In1.Cu", (20.8, 15, 39, 25)) + L.via((20.4, y + 0.1), "GND") + L.zone("GND", "In1.Cu", (20.2, y + 0.06, 20.6, y + 0.3))
 d = custom("r30_slot_gnd_via", L.HEAD + body + ")\n", group(["S"]), extra='[[return_path]]\nnets = ["S"]\nlayers = { "F.Cu" = ["In1.Cu"] }\nwhy = "test"\n')
 q = run("quality", "--project", d)
 want("return-path (review 30, 9): a 0.8 mm slot with a GND via in it is 0.8 mm bare", [x["bare_mm"] for x in q["data"].get("return_path", [])] == [0.8], q["data"].get("return_path"))
+
+# source: review 31, 2 (mine.py M2): review 30's P6 board (an X via 0.1 mm beside S in the slot) with a 5 by 7 mm X fill
+# far off in a corner of In1.Cu. The X via is not joined to that fill, so it still has a clearance hole in GND and
+# excuses S's track round it: 0 mm bare. 0.13.1 read 0.8 mm, as on a split plane where the via's net is poured elsewhere
+slot = parts() + L.straight("R") + L.straight("S") + L.zone("GND", "In1.Cu", (1, 15, 20, 25)) + L.zone("GND", "In1.Cu", (20.8, 15, 39, 25)) + L.via((20.4, y + 0.1), "X")
+rp = '[[return_path]]\nnets = ["S"]\nlayers = { "F.Cu" = ["In1.Cu"] }\nwhy = "test"\n'
+d = custom("r31_split_via", L.HEAD + slot + L.zone("X", "In1.Cu", (33, 47, 38, 54)) + ")\n", group(["S"]), extra=rp)
+q = run("quality", "--project", d)
+want("return-path (review 31, 2): a via whose net is poured elsewhere on the layer still excuses the track round it", [x["bare_mm"] for x in q["data"].get("return_path", [])] == [0.0], q["data"].get("return_path"))
+r = run("check", "--project", d, "--work", os.path.join(d, "w"))
+want("return-path (review 31, 2): pcb check has no return-path finding on it", not any(x["check"] == "return-path" for x in r["data"].get("findings", [])), [x for x in r["data"].get("findings", []) if x["check"] == "return-path"])
+# and the same X via inside an X fill on In1.Cu is joined there: it excuses nothing, so the slot is 0.8 mm bare
+d = custom("r31_joined_via", L.HEAD + slot + L.zone("X", "In1.Cu", (20.2, y + 0.06, 20.6, y + 0.3)) + ")\n", group(["S"]), extra=rp)
+q = run("quality", "--project", d)
+want("return-path (review 31, 2): a via inside a fill of its own net excuses nothing", [x["bare_mm"] for x in q["data"].get("return_path", [])] == [0.8], q["data"].get("return_path"))
 
 # source: review 30, 11 (probe.py P7): with no layers, a signal layer's references are the neighbours that hold a fill
 body = parts() + L.straight("R") + L.seg((5, y), (12, y), "S") + L.via((12, y), "S") + L.seg((12, y), (28, y), "S", "In1.Cu") + L.via((28, y), "S") + L.seg((28, y), (35, y), "S") + L.zone("GND", "In2.Cu", (1, 1, 39, 55)) + L.zone("GND", "In1.Cu", (1, 1, 39, 55))

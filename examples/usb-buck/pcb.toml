@@ -4,7 +4,7 @@ schema = 1
 [project]
 name = "usb-buck"
 version = "0.1.0"
-pcb = "0.13"                  # the pcb version this project is built with; another MINOR is refused
+pcb = "0.14"                  # the pcb version this project is built with; another MINOR is refused
 board = "hw/usb-buck.kicad_pcb"
 netlist = "hw/usb-buck.kicad_sch"
 layers = 2
@@ -531,4 +531,4 @@ why = "0.3 mm only where the tracks leave J1's two 0.3 mm VBUS pads; the copper 
 [gates.layout]
 version = "0.1.0"
 passed = "2026-11-28"
-inputs = "sha256:7ab655d2355990bea3f996836db153300910c68b249ce5819bc9c174b7475d69"
+inputs = "sha256:765005be6aba6888c8685e42f5dbc1789060d8cb025e03a965628b16a1069ed3"

@@ -707,7 +707,9 @@ fn tune_cmd(proj: &str, group: Option<&str>, nets: &[String], unlock: bool, ops_
     let rejected = !r.regressions.is_empty() || !r.outside.is_empty();
     match (&r.written, ops_out) {
         (None, _) => h += &format!("{} of {} members still outside their window, nothing to change", r.outside.len(), r.members.len()),
-        (Some(f), Some(_)) => h += &format!("{} operations written to {f}; no board written", r.ops.len()),
+        // the file is written even when the outcome is rejected: it holds what was found, the board is untouched
+        // either way, and the outcome says the set is partial (review 31, 4)
+        (Some(f), Some(_)) => h += &format!("{} operations written to {f}; no board written{}", r.ops.len(), if r.outside.is_empty() { String::new() } else { format!("; {} of {} members still outside their window, so the operations are partial", r.outside.len(), r.members.len()) }),
         (Some(f), None) => {
             h += &format!("{} operations; DRC {} -> {}; wrote {f}", r.ops.len(), r.drc_total_before, r.drc_total_after);
             for g in &r.regressions {

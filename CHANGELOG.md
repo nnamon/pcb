@@ -2,9 +2,28 @@
 
 The minor version is the milestone (see "Milestones" in `DESIGN.md`): 0.4.0 is M4. A patch is a fix within a milestone. Review reports are in `docs/reviews/`.
 
+## 0.14.0 (28 Nov 2026)
+
+0.13.1 released as a MINOR, with review 31's findings on it (`docs/reviews/31_0.13.1.md`): 2 should-fix and 4 minor, closed there. A new MINOR because two of 0.13.1's fixes can make a board that passed 0.13.0's `pcb check` fail, which `AGENTS.md` keeps for a MINOR (review 31, 1). A project on `"0.13"` moves its `[project] pcb` pin to `"0.14"` and runs `pcb check` again. 0.13.0 and 0.13.1 were never tagged, pushed or merged; their `TAGS.tsv` lines stay.
+
+These can fail a board that passed 0.13.0's `pcb check`:
+
+- **Arc length** (0.13.1): an arc counts its radius times its angle, where 0.13.0 summed 16 chords. A `[[length]]` member with arcs measures longer, 0.010 mm more on a 2 mm half circle, so it can leave its window (or come into it).
+- **The `return-path` via rule** (0.13.1, changed again here): a via joined to a fill of its own net on the reference layer no longer excuses the track round it. 0.13.0 excused every via, so track over a slot with a ground via in it can now be bare.
+
+Nothing else in 0.13.1 or 0.14.0 can: `stackup-missing` in `pcb check` is a warning, the default references (with `layers` left out) are a subset of 0.13.0's, and `pcb tune` does not run in `pcb check`, the gates or `pcb release`. No file `pcb release` writes changes.
+
+- **`return-path`:** a via counts as joined on a layer only where a fill of its own net holds its centre. 0.13.1 dropped the excuse for every via whose net had a fill anywhere on the layer, so on a split plane a via passing through another net's fill, with its antipad there, excused nothing: review 30's slot board plus a small X fill far off in a corner went from 0 to 0.8 mm bare. On both am3356-sbc boards every `return_path` row is still 0 mm bare with no split.
+- **`pcb tune` pairs:** when a coupled gain would land both lines but none fits, the member's entry says so, with the gain (`a coupled gain of 1.08 to 1.12 mm lands both it and N; none fits`); 0.13.1 left it empty and the human line read `nothing found that fits`. A partner with no length says that no coupled gain was tried.
+- **`pcb tune --ops-out`** with members left outside answers `rejected` (exit 1) and still writes the operations it found; DESIGN.md and `docs/codes.md` (`tune-incomplete`) now say so, and the human line says the operations are partial.
+- **Examples:** `examples/usb-buck` and `examples/rp2040-dev` pin `"0.14"`, and their `layout` gates were passed again with it.
+- **Tests:** `tests/cases/v013_cases.py` has review 31's cases (`# source: review 31, N`). Review 30, 9's case gives its ground via the fill it is joined by, since the board it had would now read the via as unjoined.
+
 ## 0.13.1 (28 Nov 2026)
 
 Review 30's findings on 0.13.0 (`docs/reviews/30_0.13.0.md`): 4 should-fix and 12 minor, closed there. A patch: no board that passed `pcb check` fails it now, and no file `pcb release` writes changes. `pcb tune`'s exit code does change for a run that leaves members outside, below.
+
+Correction (28 Nov 2026, review 31, 1): "no board that passed `pcb check` fails it now" is wrong. Arc length and the `return-path` via rule below can each fail a board that passed 0.13.0, so these changes are released as 0.14.0.
 
 - **`pcb tune` pairs:** the coupled gain is held to what lands both lines in the window, and the change is kept only when both are in; the partner is measured after it and has an entry of its own. 0.13.0 aimed the gain from the short line alone and pushed a partner near the window's top 1.34 mm over it, reporting `done`.
 - **`pcb tune` locks:** a pair partner's locked track is changed only with `--unlock`; 0.13.0 deleted it.

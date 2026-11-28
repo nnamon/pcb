@@ -909,9 +909,10 @@ pub fn return_paths(b: &Board, rules: &[ReturnPath]) -> Vec<(PlaneGap, f64)> {
         let (nets, _) = expand(b, &r.nets);
         let anti = r.antipad_mm.unwrap_or(0.45);
         let max_bare = r.max_bare_mm.unwrap_or(0.05);
-        // a via has a clearance hole only in another net's plane: one of a fill's own net on that layer is joined to
-        // it and excuses nothing (review 30, 9)
-        let plane_nets: BTreeMap<&String, BTreeSet<&str>> = fills.iter().map(|(l, fs)| (l, fs.iter().map(|p| p.net.as_str()).collect())).collect();
+        // a via joined to a fill of its own net on a layer has no clearance hole there and excuses nothing (review
+        // 30, 9). Joined means that fill holds the via's centre: on a split plane a via passes through other nets'
+        // fills with an antipad, even when its own net is poured elsewhere on the layer (review 31, 2)
+        let joined: BTreeMap<&String, Vec<bool>> = fills.iter().map(|(l, fs)| (l, (0..vias.len()).map(|k| fs.iter().any(|p| p.net == via_net[k] && p.contains(vias[k]))).collect())).collect();
         let mut acc: BTreeMap<(String, String, String), (f64, f64, BTreeSet<String>)> = BTreeMap::new();
         let runs = b.tracks.iter().map(|t| (&t.net, &t.layer, vec![(t.x0, t.y0), (t.x1, t.y1)])).chain(b.arcs.iter().map(|a| (&a.net, &a.layer, a.pts.clone())));
         for (net, layer, pts) in runs {
@@ -928,7 +929,7 @@ pub fn return_paths(b: &Board, rules: &[ReturnPath]) -> Vec<(PlaneGap, f64)> {
                     let q = (a.0 + (c.0 - a.0) * f, a.1 + (c.1 - a.1) * f);
                     let near: Vec<usize> = (0..vias.len()).filter(|&k| dist(vias[k], q) < anti).collect();
                     for rl in &refs {
-                        if near.iter().any(|&k| !plane_nets.get(rl).is_some_and(|n| n.contains(via_net[k]))) {
+                        if near.iter().any(|&k| !joined.get(rl).is_some_and(|j| j[k])) {
                             continue;
                         }
                         let hit: Vec<&String> = fills.get(rl).map(|fs| fs.iter().filter(|p| p.contains(q)).map(|p| &p.net).collect()).unwrap_or_default();

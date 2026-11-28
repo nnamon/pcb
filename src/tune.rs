@@ -1455,8 +1455,14 @@ pub fn plan(b: &Board, board_path: &std::path::Path, groups: &[&Group], o: &Opts
                             } else {
                                 if got > 0.0 {
                                     r.done.push(format!("coupled serpentines with {pn} found no gain that lands both in the window; left as it was"));
-                                } else if p0.is_some() && pair_need(0.0).0 > pair_need(0.0).2 {
+                                } else if p0.is_none() {
+                                    r.done.push(format!("{pn} has no length, so no coupled gain was tried"));
+                                } else if pair_need(0.0).0 > pair_need(0.0).2 {
                                     r.done.push(format!("no gain lands both it and {pn} in the window"));
+                                } else {
+                                    // the gain is held to what lands both, and no coupled serpentine gives it (review 31, 3)
+                                    let (least, _, most) = pair_need(0.0);
+                                    r.done.push(format!("a coupled gain of {least:.2} to {most:.2} mm lands both it and {pn}; none fits"));
                                 }
                                 m.c = save_m;
                                 pm.c = save_p;
