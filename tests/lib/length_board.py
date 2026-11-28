@@ -123,12 +123,12 @@ def build(variant):
     # R: the reference in every variant, 30 mm straight on F.Cu
     body += straight("R")
     if variant == "barrel":
-        # S: as long as R on the plane, plus two barrels F.Cu to In2.Cu; T: R's length, two tracks the router joined
-        # at 20.000096 and 20 (5 um apart)
+        # S: as long as R on the plane, plus two barrels F.Cu to In2.Cu; T: two tracks 3 um apart at x 20, ends a
+        # router leaves (am3356-sbc has 54.2 against 54.200096), which count as joined up to 5 um
         y = ROW["S"]
         body += seg((5, y), (12, y), "S") + via((12, y), "S") + seg((12, y), (28, y), "S", "In2.Cu") + via((28, y), "S") + seg((28, y), (35, y), "S")
         y = ROW["T"]
-        body += seg((5, y), (20.000096, y), "T") + seg((20, y), (35, y), "T")
+        body += seg((5, y), (20, y), "T") + seg((20.003, y), (35, y), "T")
     elif variant == "plane":
         # S on F.Cu over a GND fill on In1.Cu with a 1 mm gap at x 20 to 21; T over two fills of different nets
         body += straight("S") + straight("T")

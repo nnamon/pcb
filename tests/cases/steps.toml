@@ -127,3 +127,16 @@ id = "finish_cases"
 name = "finish: config, render --look, release order options; paste no_paste"
 run = ["tests/cases/finish_cases.py", "{pcb}", "{work}"]
 covers = ["finish", "render", "release", "paste"]
+
+[[step]]
+id = "v013_cases"
+name = "0.13.0 cases: length with via barrels, return paths, pcb tune; am3356-sbc before and after its fix"
+run = ["tests/cases/v013_cases.py", "{pcb}", "{work}"]
+covers = ["length", "tune", "check", "quality", "edit"]
+
+[[step]]
+id = "length_mutations"
+name = "length oracle mutations"
+run = ["tests/mutations/length_mutations.py", "{work:v013_cases}"]
+covers = ["length"]
+after = "v013_cases"

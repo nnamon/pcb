@@ -73,7 +73,9 @@
           "erc",
           "circuit",
           "via-current",
-          "thermal-vias"
+          "thermal-vias",
+          "length",
+          "return-path"
          ]
         },
         "item": {

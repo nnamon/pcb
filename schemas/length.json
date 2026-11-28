@@ -1,0 +1,169 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "urn:pcb:length",
+ "title": "pcb length output",
+ "allOf": [
+  {
+   "$ref": "urn:pcb:envelope"
+  }
+ ],
+ "properties": {
+  "schema": {
+   "const": "pcb/length/1"
+  }
+ },
+ "if": {
+  "properties": {
+   "outcome": {
+    "enum": [
+     "done",
+     "rejected"
+    ]
+   }
+  }
+ },
+ "then": {
+  "properties": {
+   "data": {
+    "type": "object",
+    "required": [
+     "groups",
+     "failing",
+     "stackup"
+    ],
+    "properties": {
+     "groups": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "required": [
+        "name",
+        "reference",
+        "reference_mm",
+        "max_delta_mm",
+        "window_mm",
+        "members",
+        "failing",
+        "worst_mm",
+        "worst"
+       ],
+       "properties": {
+        "name": {
+         "type": "string"
+        },
+        "members": {
+         "type": "array",
+         "items": {
+          "type": "object",
+          "required": [
+           "member",
+           "mm",
+           "planar_mm",
+           "barrel_mm",
+           "vias",
+           "stub_mm",
+           "through",
+           "delta_mm",
+           "problems"
+          ],
+          "properties": {
+           "member": {
+            "type": "string"
+           },
+           "mm": {
+            "type": [
+             "number",
+             "null"
+            ]
+           },
+           "planar_mm": {
+            "type": "number"
+           },
+           "barrel_mm": {
+            "type": "number"
+           },
+           "vias": {
+            "type": "integer"
+           },
+           "stub_mm": {
+            "type": "number"
+           },
+           "through": {
+            "type": "array",
+            "items": {
+             "type": "string"
+            }
+           },
+           "delta_mm": {
+            "type": [
+             "number",
+             "null"
+            ]
+           },
+           "problems": {
+            "type": "array",
+            "items": {
+             "type": "string"
+            }
+           }
+          }
+         }
+        },
+        "failing": {
+         "type": "integer"
+        },
+        "window_mm": {
+         "type": [
+          "array",
+          "null"
+         ],
+         "items": {
+          "type": [
+           "number",
+           "null"
+          ]
+         },
+         "description": "low and high, mm; null where the group sets no limit on that side"
+        },
+        "worst_mm": {
+         "type": [
+          "number",
+          "null"
+         ]
+        }
+       }
+      }
+     },
+     "failing": {
+      "type": "integer"
+     },
+     "stackup": {
+      "type": "object",
+      "required": [
+       "layers",
+       "z_mm",
+       "from_stackup"
+      ],
+      "properties": {
+       "layers": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        }
+       },
+       "z_mm": {
+        "type": "array",
+        "items": {
+         "type": "number"
+        }
+       },
+       "from_stackup": {
+        "type": "boolean"
+       }
+      }
+     }
+    }
+   }
+  }
+ }
+}

@@ -89,6 +89,27 @@ parts = ["J1"]
 max_mm = 1.0
 why = "USB-C mouth at the case wall"
 
+[[length]]
+name = "lane0"
+nets = ["DDR_D?", "DDR_DQM0", "DDR_DQSn0"]   # * and ? match
+from = "U1"
+to = "U2"
+reference = "DDR_DQS0"
+max_delta_mm = 0.635     # TI's 25 mil, via barrels counted from the stackup
+pairs = [["DDR_DQS0", "DDR_DQSn0"]]
+why = "AM335x DDR3 layout: DQ within 25 mil of DQS"
+
+[[length]]
+name = "usb-a"           # one group per plug orientation
+paths = ["J1.A6 DP_C D1 DP U1", "J1.A7 DM_C D1 DM U1"]   # connector pad, ESD part, SoC
+max_delta_mm = 0.15
+why = "USB 2.0 pair skew"
+
+[[return_path]]
+nets = ["DDR_*"]
+layers = { "F.Cu" = ["In1.Cu"], "In2.Cu" = ["In1.Cu", "In3.Cu"] }
+why = "fast signals over unbroken planes"
+
 [[zone]]
 net = "GND"
 layers = ["F.Cu", "B.Cu"]
@@ -213,6 +234,8 @@ KiCad's DRC runs twice, once with the board's own rules and once with the fab's 
 | `ring` | Annular rings under 0.13 mm on vias, 0.2 mm on plated pads |
 | `edge-setting` | An outline with arcs and zones, and a copper-to-edge setting under 0.35 mm: pours fill to chords of a curve and read back under 0.3 mm |
 | `testpoint` | A `[bringup] test_points` reference missing, or with no exposed outer pad |
+| `length` | A `[[length]]` member outside its group's window (`lane0 DDR_D4`): its routed length pad to pad, planar track plus the barrel of each via between the layers it uses, from the board's stackup, against the reference and `max_delta_mm`, `min_mm` or `max_mm`; or more copper off its path than `max_stub_mm`. `pcb tune` is the fix |
+| `return-path` | A `[[return_path]]` net's track with more than `max_bare_mm` (0.05 mm) over no fill on a reference layer, via clearance holes left out (`DDR_D4 F.Cu bare In1.Cu`), or over fills of two nets (`... split ...`) |
 | `quality` | A route measure over its `[quality]` limit: power track width, detour against the shortest path, vias on a two-pad net, segments per 10 mm, distinct widths, length run over another net's track on the other side, small pieces of a pour. Two measures follow the copper: `max_decap_loop_mm`, the copper from an IC's supply pin through its nearest decoupling capacitor and back to its ground pin (`decap-loop U1 +3V3`), and `max_unreferenced_mm`, the outer-layer track of a `critical` net with no ground fill on the next layer in (`unreferenced XIN`); with no ground fill on the board, all of it |
 
 In the JSON output a finding carries `at`, its place on the board in KiCad's coordinates, when it names one part, pad or via or is a DRC kind (the first violation's place), and `fix`, the command or change that clears it, where one does.
@@ -244,7 +267,7 @@ KiCad's DRC judges the board's objects and the read-back judges the plotted shap
 | 6 Design for test | `testpoint`, and `erc`: KiCad's ERC |
 | 7 DRC | `pcb check`, twice |
 | 8 Netlist match | `stale`: the board against the schematic |
-| 9 Current, thermal and signal | `width-current`, `via-current`, `thermal-vias`, `near`, `quality` (the decoupling loop and ground under critical nets among its measures); not heat, and not a return path's shape beyond ground being under the track |
+| 9 Current, thermal and signal | `width-current`, `via-current`, `thermal-vias`, `near`, `quality` (the decoupling loop and ground under critical nets among its measures), `length` (matched lengths with via barrels), `return-path` (plane copper under the track, no split crossed); not heat, and not a return path's shape beyond plane copper being under the track |
 | 10 Mechanical fit | `[[edge]]`, footprint keep-outs, the off-board refusal; not mating parts or enclosures |
 | 11 to 13 Gerber set, connectivity, DFM | The read-back |
 | 14 Paste layer | `paste`, `paste-unassembled`, `via-in-pad` |
@@ -265,7 +288,8 @@ Checks 1, 5, 17, 18 and 20, and the rest of check 4, are a person's or a reviewe
 - `[quality] max_segments_per_10mm` counts every segment, so a net of five pads among 0603 parts 1.5 mm apart reads 8 to 10 where a long two-pad net reads 2. Loosen it for a small board and say why in `NOTES.md`.
 - `pcb place --suggest` puts each decoupling capacitor at a supply pad of its IC, or at the output pin of a regulator feeding the net, before it places anything else, one to each such pad before any gets a second. It knows these pads by KiCad's pin type or by name (`VDD`, `VCC`, `VIN`, `VOUT` and the like), so a pin named otherwise gets no capacitor of its own: the RP2040's `VREG_IN` in JLCPCB's symbol is one. On a rail several ICs share, a capacitor goes to whichever pad is free, not always the IC the schematic draws it beside, and a bulk capacitor is treated like a small one. Placing the capacitors first also moves where the other parts land. Check the result against each IC's datasheet layout.
 - A supply plane on an inner layer needs a via at each surface pad of its net, and no `pcb` command places them: `pcb route` leaves a zone's net alone and `[[stitch]]` joins pieces of pour, not pads. `examples/rp2040-dev/scripts/v0.1.0_fanout.py` works them out for that board and lays them with `pcb edit --project`.
-- The copper lengths count every via as 1.6 mm, the whole board, so on four layers a decoupling loop through two planes reads about 6 mm longer than the copper is. Set `max_decap_loop_mm` with that in mind.
+- The decoupling loop and the current checks count every via as 1.6 mm, the whole board, so on four layers a decoupling loop through two planes reads about 6 mm longer than the copper is. Set `max_decap_loop_mm` with that in mind. `pcb length` counts only the barrel between the layers a path uses, from the stackup.
+- `pcb tune` changes nets, not paths through parts, and needs a window: a group with no reference and no `min_mm` or `max_mm` (a USB pair's skew) is measured and skipped. It leaves arcs and tracks cut by a junction as they are, reroutes only on `[length.tune] layers`, and does not see footprint copper drawn as graphics. When it cannot bring a member in it says what it tried (warning `tune-incomplete`); move what blocks it or route that stretch by hand. Members' locked copper needs `--unlock`.
 - A net wider than the narrowest pad it has to enter is often left open by `pcb route`, which then warns `width-over-pad` and names the pad. The router does not narrow a track at a pad: try the pad's width and widen by hand where there is room. The warning names a likely cause; a net can also be open for want of room.
 - On a dense board `pcb route` can leave a few nets open, a different few on each run. Run it again with `--rip all --attempts 6`: every signal is laid again and the run with the fewest open is kept.
 - `pcb search` passes its words to JLCPCB's search as they are: "tactile switch", "green LED 0603" and an LCSC code such as `C2297` find nothing, where "tactile", "KT-0603" and a maker's part number do.
@@ -285,8 +309,8 @@ Checks 1, 5, 17, 18 and 20, and the rest of check 4, are a person's or a reviewe
 | --- | --- |
 | Start | `pcb new`; `pcb init BOARD`; `pcb doctor` |
 | Parts and circuit | `pcb search WORDS`, `pcb symbol [CODES]`, `pcb parts`, `pcb sync` |
-| Layout | `pcb place [--suggest]`, `pcb route BOARD`, `pcb edit BOARD`, `pcb zone`, `pcb paste`, `pcb art` |
-| Checks | `pcb check [--fab]`, `pcb quality` |
+| Layout | `pcb place [--suggest]`, `pcb route BOARD`, `pcb edit BOARD`, `pcb tune` (brings `[[length]]` members into their window), `pcb zone`, `pcb paste`, `pcb art` |
+| Checks | `pcb check [--fab]`, `pcb quality`, `pcb length` (each `[[length]]` member's routed length pad to pad, via barrels counted) |
 | Gates and release | `pcb gate status`, `pcb gate pass NAME`, `pcb release -o DIR`, `pcb compare-gerbers A B` (two Gerber sets compared shape by shape; every difference needs an explanation or the outcome is rejected) |
 | Inspection | `pcb status`; `pcb info BOARD` (the board, one part or one net); `pcb diff A B` (two boards or git revisions as `REV:path`: parts moved, copper per net, zones); `pcb render BOARD` (a PNG with nets labelled, or `--look` for the board as it will look made, in the `[finish]` colours); `pcb drawing placement` |
 | Import and diagnostics | `pcb import-tscircuit` (a KiCad board from a tscircuit circuit JSON); `pcb roundtrip` (a check that pcb's KiCad parser writes a board back unchanged) |

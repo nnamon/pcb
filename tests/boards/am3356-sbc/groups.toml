@@ -1,0 +1,49 @@
+# The length groups and return-path rule am3356-sbc 0.2.0 checks its DDR3 and USB routing with, as pcb.toml entries.
+# v013_cases.py writes a pcb.toml of [project] plus this file beside each board.
+
+[[length]]
+name = "lane0"
+nets = ["DDR_D0", "DDR_D1", "DDR_D2", "DDR_D3", "DDR_D4", "DDR_D5", "DDR_D6", "DDR_D7", "DDR_DQM0", "DDR_DQSn0"]
+from = "U1"
+to = "U2"
+reference = "DDR_DQS0"
+max_delta_mm = 0.635
+pairs = [["DDR_DQS0", "DDR_DQSn0"]]
+why = "TI AM335x DDR3 layout: DQ and DM within 25 mil of their DQS"
+
+[[length]]
+name = "lane1"
+nets = ["DDR_D8", "DDR_D9", "DDR_D1?", "DDR_DQM1", "DDR_DQSn1"]
+from = "U1"
+to = "U2"
+reference = "DDR_DQS1"
+max_delta_mm = 0.635
+pairs = [["DDR_DQS1", "DDR_DQSn1"]]
+why = "TI AM335x DDR3 layout: DQ and DM within 25 mil of their DQS"
+
+[[length]]
+name = "addr-ctrl"
+nets = ["DDR_A*", "DDR_BA?", "DDR_CASn", "DDR_RASn", "DDR_WEn", "DDR_CSn0", "DDR_CKE", "DDR_ODT", "DDR_CKn"]
+from = "U1"
+to = "U2"
+reference = "DDR_CK"
+max_delta_mm = 0.635
+pairs = [["DDR_CK", "DDR_CKn"]]
+why = "TI AM335x DDR3 layout: address and control within 25 mil of CK"
+
+[[length]]
+name = "usb0-a"
+paths = ["J1.A6 USB0_DP_C D1 USB0_DP U1", "J1.A7 USB0_DM_C D1 USB0_DM U1"]
+max_delta_mm = 0.15
+why = "USB 2.0 pair skew, plug one way up"
+
+[[length]]
+name = "usb0-b"
+paths = ["J1.B6 USB0_DP_C D1 USB0_DP U1", "J1.B7 USB0_DM_C D1 USB0_DM U1"]
+max_delta_mm = 0.15
+why = "USB 2.0 pair skew, plug the other way up"
+
+[[return_path]]
+nets = ["DDR_*"]
+layers = { "F.Cu" = ["In1.Cu"], "In2.Cu" = ["In1.Cu", "In3.Cu"], "B.Cu" = ["In4.Cu"] }
+why = "DDR3 over unbroken planes: L2 and L4 ground, L5 the DDR supply"

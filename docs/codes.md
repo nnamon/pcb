@@ -115,3 +115,7 @@ Every `pcb` error and warning carries one of these codes (see `src/contract.rs` 
 | `erc-skipped` | check | `[project] netlist` is a `.net` file, so KiCad's ERC did not run. Run ERC where the schematic is drawn |
 | `basic-other-package` | search | No Basic or Preferred part for the words in the asked package; Basic parts in other packages are listed |
 | `standard-only` | search | Parts that need Standard assembly were left out; `--standard` lists them |
+| `stackup-missing` | length, tune | The board has no stackup that gives every copper layer a thickness, so each via barrel is the board's thickness shared evenly between its layers. Set the stackup in KiCad's Board Setup; lengths that rest on barrels are approximate until then |
+| `length-unmatched` | length, tune | A `[[length]]` group's net or pattern matches no net on the board: a misspelt name, or a net the board does not have yet |
+| `tune-incomplete` | tune | Members still outside their window after every change `pcb tune` tries; the message names them. Each member's `done` says what was tried. Give it room (move what blocks it), widen `[length.tune] max_bump_mm`, or route it by hand |
+| `tune-locked` | tune | Members' tracks are locked, and `pcb tune` changed none of them. `--unlock` lets it; what replaces a locked track or via is locked too |

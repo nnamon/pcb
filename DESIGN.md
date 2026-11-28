@@ -66,7 +66,8 @@ Every command takes `--json` and then prints one object, `{ schema, ok, outcome,
 | `pcb status` | The project, the board's counts, its KiCad DRC, gates and decisions. Run first in a session |
 | `pcb symbol`, `parts`, `sync`, `place` | JLCPCB's symbols for the schematic, then netlist to a placed board |
 | `pcb route`, `edit`, `zone`, `paste`, `art` | Copper and surface, each through the write gate |
-| `pcb check [--fab]`, `pcb quality` | Findings and measures |
+| `pcb check [--fab]`, `pcb quality`, `pcb length` | Findings and measures |
+| `pcb tune` | Length tuning of `[[length]]` groups, through pcb edit's checks and the write gate |
 | `pcb gate status\|pass`, `pcb release`, `pcb compare-gerbers` | Gates and the order files |
 | `pcb info`, `diff`, `render`, `drawing` | Looking at a board |
 
@@ -134,6 +135,8 @@ Built by the end of M3: `roundtrip`, `info`, `import-tscircuit`, `render`, `doct
 | `[quality]` | `power_width_mm`, `max_detour`, `max_vias_two_pad`, `max_segments_per_10mm`, `max_widths`, `max_broadside_mm`, `max_small_pour_pieces`, `max_decap_loop_mm`, `max_unreferenced_mm` | M5a quality, check |
 | `[finish]` | `mask`, `silk`, `copper` | 0.4.2 release, render `--look`; check's `spec` |
 | `[drawing]` | title block and notes, `[[drawing.leader]]`, `[[drawing.outline]]`, `[drawing.section]` (`docs/drawing-standard.md`) | M4 drawing |
+| `[[length]]` | `name`, `nets`, `from`, `to`, `paths`, `reference`, `max_delta_mm`, `min_mm`, `max_mm`, `max_stub_mm`, `pairs`, `tune = { layers, margin_mm, clearance_mm, max_bump_mm }`, `why` | 0.13.0 length, tune, check |
+| `[[return_path]]` | `nets`, `layers`, `antipad_mm`, `max_bare_mm`, `why` | 0.13.0 check, quality |
 
 - **`pcb init BOARD`** writes a starter file, with `board` relative to the file's own folder (climbing with `..` when it must): the name (the board's stem unless `--name`), version 0.1.0, the layer count and `jlcpcb-<n>layer-1.6mm`, an empty `[decisions]`, and a `[nets.<NET>] width_mm` for every net whose most common track width is above the board's usual one. It never overwrites a file (`exists`), refuses to write one `status` would refuse (`config`), and checks that the board is found from the written file.
 - **`pcb status [--project DIR|FILE]`** is the first command of a session. It reports the project, the board's counts, its KiCad DRC (`--no-drc` skips it), gates and decisions. It compares the version with a `VERSION` file beside `pcb.toml` or one folder up (`version-mismatch`), and looks for the tag `<name>-v<version>` in the nearest `TAGS.tsv` above. Problems inside the file (bad version, layer count, dates, ranges, names) make the outcome `refused` with every problem listed in `data.problems`; a file that does not parse is refused the same way, its parse message the one problem. Dates must be real calendar days, and ranges are checked (a keep-out's `grow_mm` 0 or more, thermal gap and spoke above 0). A board the file names that is not there is refused (`config`). Names the board lacks (nets, references, pads, layers) are `config-mismatch` warnings, since the board may be mid-change.
@@ -144,8 +147,8 @@ Built by the end of M3: `roundtrip`, `info`, `import-tscircuit`, `render`, `doct
 
 | `op` | Fields | Target and expectation |
 | --- | --- | --- |
-| `add_track` | `net`, `layer`, `width`, `points` (two or more), `free_start`, `free_end` | One segment per pair of points. Both ends must join copper of the net on the edited board (a pad on that layer, a via, a track or track arc within half its width, or a fill of the net on that layer, footprint zones included; a zone never filled counts by its outline, its holes left out), unless marked free |
-| `add_via` | `net`, `at`, `size`, `drill`, `free` | A through via, F.Cu to B.Cu. It must join copper of its net on some layer, a fill included, unless `free` |
+| `add_track` | `net`, `layer`, `width`, `points` (two or more), `free_start`, `free_end`, `locked` (0.13.0) | One segment per pair of points. Both ends must join copper of the net on the edited board (a pad on that layer, a via, a track or track arc within half its width, or a fill of the net on that layer, footprint zones included; a zone never filled counts by its outline, its holes left out), unless marked free |
+| `add_via` | `net`, `at`, `size`, `drill`, `free`, `locked` (0.13.0) | A through via, F.Cu to B.Cu. It must join copper of its net on some layer, a fill included, unless `free` |
 | `move_via` | `net`, `at`, `to`, `unlock` | The via of that net at `at`; its tracks are not moved, so it must still join at `to` |
 | `delete` | `what` (`via`, `track`), `net`, then `uuid`, or `at` for a via, or `layer`, `start`, `end` for a track; `unlock`, `all` | Exactly that item. With a uuid and a position both given, they must name the same item (`edit-mismatch`); a field that does not apply (`at` for a track, `layer` for a via) is refused (`edit-op`). When a position names several (a duplicate track), the edit is refused unless `all` is set, which deletes every one; boards imported from tscircuit have no uuids to tell duplicates apart |
 | `set_width` | `net`, `layer`, `start`, `end`, `from`, `to`, `unlock` | The track with those ends, now `from` mm wide |
@@ -564,6 +567,58 @@ A footprint's courtyard box (`Footprint.courtyard`, used by `[[edge]] from = "bo
 Of eight common multi-unit ICs fetched that day (LM324 twice, 74HC00 twice, LM339, 74HC14, TL074, NE5532), JLCPCB draws only the NE5532 as units; the others are one drawing of 14 pins.
 
 Not done: `--suggest` still knows nothing of heat, noise or reach. `from = "body"` uses a box, so a round or L-shaped body is measured by its box. `pcb symbol` pins stay `passive`. Review 27's findings and what was done about each are in `docs/reviews/27_0.11.0.md`.
+
+## Length with via barrels, return paths and `pcb tune` (0.13.0)
+
+Source: am3356-sbc 0.2.0, an AM3356 with DDR3 on six layers. Its DDR3 nets were matched on planar track length, which leaves out each via's barrel between the layers the signal uses. With the barrels counted, 21 nets were 1.1 to 2.0 mm outside TI's ±0.635 mm window (am3356-sbc fe7216b). The project fixed them with its own scripts (872e3ab): a pad-to-pad length with barrels, a reference-plane check, a survey of serpentines, a fixer, a tuner and a grid router. 0.13.0 is those scripts made general and driven from `pcb.toml`. Both boards are in `tests/boards/am3356-sbc/`.
+
+### `[[length]]` and `pcb length`
+
+A group names its members and what they are held to:
+
+| Key | Holds |
+| --- | --- |
+| `name`, `why` | The group's name (findings carry it) and the reason |
+| `nets`, `from`, `to` | Nets measured from one part to another (`REF`, every pad of the part on the net, or `REF.PAD`); `*` and `?` match in net names |
+| `paths` | Paths through series parts, `END NET END [NET END ...]`: `"J1.A6 USB0_DP_C D1 USB0_DP U1"` is J1's pad A6 to D1 on `USB0_DP_C`, then D1 to U1 on `USB0_DP`, summed. Each orientation of a reversible connector is its own group |
+| `reference` | The member every other is held to: a net of `nets` (or another net, which joins the group) or one of `paths` |
+| `max_delta_mm` | Most a member may differ from the reference; with no reference, from every other member (the spread) |
+| `min_mm`, `max_mm` | Absolute limits: a series resistor within 5 mm of its driver is `paths = ["U1 EMMC_CLK R41"]`, `max_mm = 5` |
+| `max_stub_mm` | Most copper of a member's nets off its path (a stub or a branch) |
+| `pairs` | Nets that are one differential pair; `pcb tune` lengthens them together |
+| `tune` | `layers`, `margin_mm` (0.08), `clearance_mm`, `max_bump_mm` (1.2): see below |
+
+`src/length.rs` builds each net's copper as a graph of its own; `copper.rs`'s graph, which the current and decoupling checks use, still counts a via as 1.6 mm. The nodes are track ends, a node per pad per copper layer it is on, and a node per via per layer its barrel reaches:
+
+- **Track ends** within 5 µm on one layer are one node. am3356-sbc's router writes 54.2 against 54.200096 for one point; a join tolerance of 0 split those nets.
+- **Barrels:** a via's (or plated hole's) nodes on neighbouring layers are joined by the distance between those layers' copper, from the board's `(setup (stackup ...))`: each copper layer sits at the middle of its copper, counting every layer's thickness from the top of F.Cu. Without a stackup that gives every copper layer, the board's thickness (1.6 mm if absent) is shared evenly and the command warns `stackup-missing`.
+- **Joins:** a track end joins a pad it lies in and a via whose pad it lies in; a via in a pad joins that pad on the layers both reach (a BGA ball with a via in its pad and no track on the ball's layer). A track is cut where another track's end, a via's centre or a pad meets its middle, so a path counts only the part it uses. A track that passes beside a via, its centre line off the via's centre, is not joined to it there; cutting at any via whose pad the track crosses counted 0.035 mm less than am3356-sbc's script on its USB paths.
+- **Fills** of the net join what lies in them by straight lines, as in `copper.rs`.
+
+A member's length is the shortest path from one of its start pads to one of its end pads (Dijkstra), as planar length plus barrels; its stub is the net's track not on that path. Nothing flags two track ends that only touch: am3356-sbc's first check for that gave 313 findings, every one the two ends of a real 0.1 mm segment.
+
+`pcb length` prints each group, each member's length, its planar and barrel parts, its vias, the copper off its path and its difference from the reference; it is rejected when a member is outside its window. `pcb check` makes each such member a `length` finding, item `<group> <member>`, waivable, with `pcb tune` as its fix. On am3356-sbc fe7216b `pcb length` fails exactly the 21 nets the project's script failed; on 872e3ab every group passes, worst 0.549, 0.461 and 0.552 mm against the script's 0.548, 0.461 and 0.553 (the script's layer heights are rounded to 0.1 µm). Its USB paths agree with the script's to 0.001 mm.
+
+### `[[return_path]]`
+
+`nets` (patterns allowed), `layers` (for each signal layer, its reference layers; default the copper layers next to it), `antipad_mm` (0.45), `max_bare_mm` (0.05). Every track and arc of those nets is sampled each 0.05 mm, leaving out samples within `antipad_mm` of any via's centre (the via's clearance hole in the plane), and each sample is looked up in the fills on each reference layer. A net, layer and reference layer with more than `max_bare_mm` of track over no fill is a `return-path` finding (`<NET> <LAYER> bare <REF>`); one whose samples fall in fills of more than one net crosses a split (`<NET> <LAYER> split <REF>`). Fills are read as the board holds them: refill before judging. Large planes are bucketed by y in 0.5 mm bands, so a 100,000-point GND fill costs a few edges per lookup. `pcb quality` lists each in `data.return_path`. On both am3356-sbc boards: no bare track and no split, as the project's script found.
+
+### `pcb tune`
+
+`src/tune.rs`. Each member of a group with a window (a reference and `max_delta_mm`, or `min_mm` or `max_mm`) that is outside it, the window narrowed by `margin_mm` at each side, is changed; the reference and its pair partner are never changed, and neither are paths through parts. Every member that is too long is done first, then every one that is too short, as the project did. A long member aims halfway between the reference and the window's top, a short one halfway to the bottom.
+
+1. **Lower serpentines.** A bump is a run of the path's vertices between two segments in line with the chord between them and going its way, all on one side of it (am3356-sbc's survey). Its vertices' offsets from the chord are scaled by k, found by bisection for the length to remove, so the new bump lies inside the old one. While the new copper is too near another net's, k is raised by 0.05; a bump that stays blocked is passed for the next, largest excess first. A lowered bump drops vertices within 5 µm of the one before and vertices in line with their neighbours: left in, they read as a junction and stopped the next bump on am3356-sbc's A4.
+2. **Shortcut.** One straight track in place of part of a run on one layer, or in place of a layer excursion (a run, a via, a run on another layer, a via, a run on the first), which removes the two vias and their barrels. A via in a pad, or one that joins anything but the path, is not removed. Candidates landing in the window are tried nearest the aim first, 400 at most.
+3. **Local reroute.** One stretch of the path between two of its vertices is taken up and routed again by A* on a 0.025 mm grid over the tune layers (`tune.layers`, else the layers the group's tracks use), 3 mm round the stretch. A step costs its length, a via 2 mm plus its barrel. Other nets' copper keeps the board's clearance plus 0.012 mm (the grid's rounding), and a new via keeps the hole-to-hole rule from every hole. The member's own copper left in place keeps 0.15 mm, except within 0.3 mm of the stretch's ends. The route is pulled straight by line of sight on the same grid. The smallest stretch that could give enough goes first, 400 at most. A 0.05 mm grid with a 0.03 mm margin closed legal corridors on am3356-sbc; a whole-net reroute gave detours under the BGA there, so only stretches are rerouted.
+4. **Add serpentines.** The path's straight segments, longest first, become 45° chamfered bumps, scaled to the track's width: on a 0.1 mm track 0.4 mm across, 0.2 mm apart, with 0.1 mm chamfers, up to `max_bump_mm` high and 0.25 mm clear of each end. Bump counts and heights that add the aim exactly are tried first, lowest first, then any that land in the window, then smaller gains for the next segment to finish. A pair in `pairs` gets coupled bumps: the partner's parallel segment, 0.1 to 0.4 mm away and sharing over 1 mm, becomes the miter offset of the first line at the pair's spacing, with chamfers of 0.6 times the spacing. Under 0.586 times the spacing the inner line folds back on itself; the offset is rejected if any of its segments runs against its source, and both lines must gain the same to 5 µm.
+
+New copper keeps `tune.clearance_mm` from other nets' tracks, arcs, vias, pads (circles, ovals as capsules, others as their rotated rectangle, a custom pad as its primitives' box) and holes; the default is the larger of the `.kicad_pro`'s `min_clearance` and its Default class clearance, plus 0.01 mm (0.11 on am3356-sbc). It keeps `min_copper_edge_clearance` (0.3 mm by default) from the outline, stays out of rule areas that forbid tracks, and keeps 0.15 mm from the member's own copper away from where it joins. Zone fills of other nets are not obstacles: the gate refills them. Each change is measured with `length.rs` and kept only when it lands in the window, except step 1, which may stop short and leave the rest to steps 2 and 3. Every other member's obstacles are its tuned copper from then on.
+
+Locked tracks and vias of a member are changed only with `--unlock`; what replaces locked copper is locked (`add_track` and `add_via` take `locked`). The result is a list of `pcb edit` operations (`delete` by uuid, or by layer and ends; `add_track`; `add_via`), applied by `edit::apply` with all its checks (targets, locks, every new end joined) and written through the gate. `--ops-out FILE` writes the operations and stops; `pcb edit` of that file gives the same board byte for byte. Iteration is in fixed orders and new points are rounded to 1 nm, so the same input gives the same operations.
+
+On am3356-sbc fe7216b, `pcb tune --unlock` brings all 21 nets into the window: 14 by lowering serpentines alone, D11, A4, A6, A12 and BA2 by lowering and then a local reroute, D5 and D7 by added serpentines. 465 operations; KiCad DRC 472 before and after (443 unconnected items of nets not yet routed, 29 silkscreen); only those 21 nets' copper changes. The project's own script, unchanged, finds every DDR group of the result in its window, and its plane script finds no bare track.
+
+Not done: a path through parts is measured and not tuned; a group with no reference and no absolute limit (a USB pair's skew) has no window and is skipped. Arcs and tracks cut by a junction are left as they are. A member's copper on a layer outside `tune.layers` is never rerouted. Footprint copper drawn as graphics (an antenna) is not an obstacle; the gate's DRC is the check on it.
 
 ## What reading Backplane found (0.12.1)
 

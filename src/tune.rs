@@ -1073,7 +1073,7 @@ impl<'a> Tuner<'a> {
             Self::replace_segs(m, &segs, &vias, &[], "", w, locked);
             let keep_p = via_at(&m.c, p).is_some();
             let keep_q = via_at(&m.c, q).is_some();
-            let Some(route) = self.grid_route(m, p, q, if keep_p { layers.to_vec() } else { layers.iter().copied().filter(|l| *l == runs[ra].layer).collect() }, if keep_q { layers.to_vec() } else { layers.iter().copied().filter(|l| *l == runs[rc].layer).collect() }, layers, w, vsize) else {
+            let Some(route) = self.grid_route(m, p, q, if keep_p { layers.to_vec() } else { layers.iter().copied().filter(|l| *l == runs[ra].layer).collect() }, if keep_q { layers.to_vec() } else { layers.iter().copied().filter(|l| *l == runs[rc].layer).collect() }, layers, w, (vsize, vdrill)) else {
                 m.c = save;
                 continue;
             };
@@ -1107,7 +1107,7 @@ impl<'a> Tuner<'a> {
         None
     }
 
-    fn grid_route(&self, m: &Member, p: P, q: P, lp: Vec<usize>, lq: Vec<usize>, layers: &[usize], w: f64, vsize: f64) -> Option<Route> {
+    fn grid_route(&self, m: &Member, p: P, q: P, lp: Vec<usize>, lq: Vec<usize>, layers: &[usize], w: f64, (vsize, vdrill): (f64, f64)) -> Option<Route> {
         if lp.is_empty() || lq.is_empty() {
             return None;
         }
@@ -1153,10 +1153,10 @@ impl<'a> Tuner<'a> {
         }
         // vias apart by the hole-to-hole rule, every net's (the member's own too)
         for (c, r, _) in &self.world.holes {
-            g.mark(&mut via, &Shape::Circle(*c, *r), self.rules.hole_to_hole_mm + self.rules.drill_mm.min(vsize) / 2.0);
+            g.mark(&mut via, &Shape::Circle(*c, *r), self.rules.hole_to_hole_mm + vdrill / 2.0);
         }
         for v in &m.c.vias {
-            g.mark(&mut via, &Shape::Circle((v.x, v.y), v.drill / 2.0), self.rules.hole_to_hole_mm + v.drill / 2.0);
+            g.mark(&mut via, &Shape::Circle((v.x, v.y), v.drill / 2.0), self.rules.hole_to_hole_mm + vdrill / 2.0);
         }
         // the board edge
         for j in 0..g.ny {

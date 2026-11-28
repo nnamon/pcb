@@ -1,0 +1,161 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "urn:pcb:tune",
+ "title": "pcb tune output",
+ "allOf": [
+  {
+   "$ref": "urn:pcb:envelope"
+  }
+ ],
+ "properties": {
+  "schema": {
+   "const": "pcb/tune/1"
+  }
+ },
+ "if": {
+  "properties": {
+   "outcome": {
+    "enum": [
+     "done",
+     "rejected"
+    ]
+   }
+  }
+ },
+ "then": {
+  "properties": {
+   "data": {
+    "type": "object",
+    "required": [
+     "rules",
+     "members",
+     "outside",
+     "skipped",
+     "ops",
+     "edit",
+     "fixed",
+     "regressions",
+     "allowed",
+     "drc_total_before",
+     "drc_total_after",
+     "written"
+    ],
+    "properties": {
+     "rules": {
+      "type": "object",
+      "required": [
+       "board_clearance_mm",
+       "clearance_mm",
+       "edge_mm",
+       "hole_to_hole_mm",
+       "via_mm",
+       "drill_mm"
+      ]
+     },
+     "members": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "required": [
+        "group",
+        "member",
+        "before_mm",
+        "after_mm",
+        "window_mm",
+        "done",
+        "ok"
+       ],
+       "properties": {
+        "group": {
+         "type": "string"
+        },
+        "member": {
+         "type": "string"
+        },
+        "before_mm": {
+         "type": [
+          "number",
+          "null"
+         ]
+        },
+        "after_mm": {
+         "type": [
+          "number",
+          "null"
+         ]
+        },
+        "window_mm": {
+         "type": "array",
+         "items": {
+          "type": [
+           "number",
+           "null"
+          ]
+         },
+         "description": "low and high, mm; null where the group sets no limit on that side"
+        },
+        "done": {
+         "type": "array",
+         "items": {
+          "type": "string"
+         }
+        },
+        "ok": {
+         "type": "boolean"
+        }
+       }
+      }
+     },
+     "outside": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "skipped": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "ops": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "required": [
+        "op"
+       ]
+      }
+     },
+     "edit": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "fixed": {
+      "type": "array"
+     },
+     "regressions": {
+      "type": "array"
+     },
+     "allowed": {
+      "type": "array"
+     },
+     "drc_total_before": {
+      "type": "integer"
+     },
+     "drc_total_after": {
+      "type": "integer"
+     },
+     "written": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    }
+   }
+  }
+ }
+}

@@ -328,9 +328,9 @@ fn run_specs(s: &mut Suite, specs: &[Spec], pcb: &str, jar: Option<&str>, only: 
         // an env value naming a flow that did not run is left out: the probes then run that flow themselves
         let env: Vec<(String, String)> = sp.env.iter().filter_map(|(k, v)| fill(v).map(|v| (k.clone(), v))).collect();
         // the key: the step's scripts, the shared
-        // test files, the binary, the Freerouting jar, and the keys of the steps whose work it reads
+        // test files and boards, the binary, the Freerouting jar, and the keys of the steps whose work it reads
         let mut paths: Vec<PathBuf> = sp.run.iter().map(|a| s.root.join(a)).filter(|p| p.is_file()).collect();
-        paths.extend(["tests/lib", "tests/oracles", "tests/mutations", "tests/fixtures"].map(|p| s.root.join(p)));
+        paths.extend(["tests/lib", "tests/oracles", "tests/mutations", "tests/fixtures", "tests/boards"].map(|p| s.root.join(p)));
         let deps: Vec<String> = sp.run.iter().chain(sp.env.iter().map(|(_, v)| v)).flat_map(|a| a.match_indices("{work:").map(|(i, _)| a[i + 6..].split('}').next().unwrap_or("").to_string()).collect::<Vec<_>>()).chain(sp.after.clone()).map(|d| s.keys.get(&d).cloned().unwrap_or_default()).collect();
         let mut extra: Vec<&str> = vec![&s.pcb_key, jar.unwrap_or("")];
         extra.extend(sp.run.iter().map(|x| x.as_str()));

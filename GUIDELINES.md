@@ -1,6 +1,6 @@
 # PCB Project Guidelines: Deliverables, Checks, Formats
 
-Last updated 13 Nov 2026. Mirrors the Claude doc "PCB Project Guidelines"; when one changes, update the other.
+Last updated 28 Nov 2026. Mirrors the Claude doc "PCB Project Guidelines"; when one changes, update the other.
 
 Every board in this project ships as one versioned zip that a person can order from without reading the source, and it passes two independent review gates (schematic, then release) plus checks on the final Gerbers before anything is ordered. These rules come from the Quansheng paddle adapter (v1.0.0, two boards) and the paddle keyer (v0.2.x).
 
@@ -166,6 +166,7 @@ A board is orderable only when every check below passes on the final files, or c
    - Every power path from source to load: count the vias at each layer change against the current (about 1 A per 0.3 mm via), not only the track widths. On the badge carrier 0.7.0 the router's join left the Lyra's whole supply on one via and 0.40 mm.
    - Unbroken return paths under fast signals.
    - USB pairs and crystals routed per the MCU's hardware guide.
+   - Matched lengths count each via's barrel between the layers the signal uses, from the stackup, not planar track alone. On am3356-sbc 0.2.0 the DDR3 nets were matched on planar length, and 21 were 1.1 to 2.0 mm outside TI's ±0.635 mm once the barrels were counted.
 10. **Mechanical fit.** Check connector positions and overhangs against the mating parts' drawings, plus keep-outs and the outline. When fit matters, use a 1:1 paper print with the real parts laid on it, or a STEP check against the enclosure.
     - A flat cable or FPC must reach its connector with the full insertion depth, measured from the cable drawing's length tolerance to the connector's contact point. The badge carrier 0.3.0 tail stopped 1 mm short of J401's mouth.
     - A connector mouth sits flush with or past the board edge when the plug's overmold is wider than the receptacle.

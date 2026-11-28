@@ -2,6 +2,19 @@
 
 The minor version is the milestone (see "Milestones" in `DESIGN.md`): 0.4.0 is M4. A patch is a fix within a milestone. Review reports are in `docs/reviews/`.
 
+## 0.13.0 (28 Nov 2026)
+
+Routed length with via barrels, the plane under a track, and length tuning, from am3356-sbc 0.2.0: its DDR3 nets were matched on planar track length, and with the barrels of their vias counted 21 were 1.1 to 2.0 mm outside TI's ±0.635 mm window. A new MINOR: `pcb check` has two new findings, `schemas/quality.json` requires `return_path`, and `schemas/check.json` takes the two new check names. A project moves its `[project] pcb` pin to `"0.13"`. `DESIGN.md`, "Length with via barrels, return paths and `pcb tune`".
+
+- **`[[length]]`** (new section) names nets measured from one part to another, or paths through series parts (`"J1.A6 USB0_DP_C D1 USB0_DP U1"`), a reference, and `max_delta_mm`, `min_mm`, `max_mm` or `max_stub_mm`. **`pcb length`** (new command) gives each member's length pad to pad along its shortest copper path: planar track plus the barrel of each via between the layers it uses, from the board's stackup (warning `stackup-missing` without one), and the copper off that path. Track ends within 5 µm are joined. On am3356-sbc's Stage B board it fails the 21 nets the project's own script failed and no others, and passes every group of the fixed board.
+- **`pcb check`:** `length` finds a member outside its window; `return-path` finds a `[[return_path]]` net's track over no plane copper on a reference layer (via clearance holes left out), or over a split. `pcb quality` lists the return paths (`data.return_path`).
+- **`pcb tune`** (new command) brings members into their window: it lowers an over-long member's serpentines inside themselves, straightens a run or removes a layer excursion with its two vias, reroutes one stretch on a 0.025 mm grid, or adds 45° serpentines to a short member (coupled bumps for a pair). Every change keeps the clearance to other nets and is measured; the result goes through `pcb edit`'s checks and the gate. `--ops-out` writes the operations instead. On am3356-sbc's Stage B board it brings all 21 nets into the window with no DRC regression and changes no other net.
+- **`pcb edit`:** `add_track` and `add_via` take `locked`.
+- **Examples:** `examples/usb-buck` and `examples/rp2040-dev` pin `"0.13"`, and their `layout` gates were passed again with it.
+- **Tests:** `tests/cases/v013_cases.py` (new step) on four-layer boards built by `tests/lib/length_board.py` and on the two am3356-sbc boards (`tests/boards/am3356-sbc/`); `tests/oracles/verify_length.py`, a pcbnew reading of the same lengths, and its mutations (`tests/mutations/length_mutations.py`). The xtask cache keys on `tests/boards`.
+
+Not done: `pcb tune` does not tune a path through parts or a group with no window, and leaves arcs alone. The decoupling loop and the current checks still count a via as 1.6 mm. No independent review of this version yet.
+
 ## 0.12.1 (18 Nov 2026)
 
 Three limits 0.12.0 listed, closed after reading how Backplane (github.com/BackplaneWorks/Backplane and its KiStack skills, read 18 Nov 2026) handles the same things. A patch: no passing board fails, and no file `pcb release` writes changes. `DESIGN.md`, "What reading Backplane found (0.12.1)", has the comparison, what was tried and not kept, and what was left.

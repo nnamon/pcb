@@ -30,7 +30,8 @@
      "total_track_mm",
      "vias",
      "over",
-     "unreferenced"
+     "unreferenced",
+     "return_path"
     ],
     "properties": {
      "nets": {
@@ -108,6 +109,20 @@
          "type": "number"
         }
        }
+      }
+     },
+     "return_path": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "required": [
+        "net",
+        "layer",
+        "reference",
+        "track_mm",
+        "bare_mm",
+        "planes"
+       ]
       }
      }
     }
