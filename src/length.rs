@@ -854,6 +854,26 @@ impl PolyIndex {
         }
         inside
     }
+
+    /// Whether some of the fill lies within `r` of `p`: `p` inside it, or an edge closer than `r`.
+    pub fn near(&self, p: P, r: f64) -> bool {
+        if p.0 < self.bbox.0 - r || p.0 > self.bbox.2 + r || p.1 < self.bbox.1 - r || p.1 > self.bbox.3 + r {
+            return false;
+        }
+        if self.contains(p) {
+            return true;
+        }
+        let at = |y: f64| (((y - self.y0) / self.band).floor().max(0.0) as usize).min(self.buckets.len() - 1);
+        self.buckets[at(p.1 - r)..=at(p.1 + r)].iter().flatten().any(|&(a, c)| seg_dist(p, a, c) < r)
+    }
+}
+
+/// Distance from `p` to the segment `a`-`c`.
+fn seg_dist(p: P, a: P, c: P) -> f64 {
+    let (dx, dy) = (c.0 - a.0, c.1 - a.1);
+    let l2 = dx * dx + dy * dy;
+    let t = if l2 == 0.0 { 0.0 } else { (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / l2).clamp(0.0, 1.0) };
+    dist(p, (a.0 + t * dx, a.1 + t * dy))
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -870,7 +890,7 @@ pub struct PlaneGap {
 }
 
 /// For each `[[return_path]]` net, track and reference layer: the track with no fill beneath (sampled every
-/// 0.05 mm, leaving out `antipad_mm` round every via) and the plane nets it runs over.
+/// 0.05 mm, leaving out `antipad_mm` round each via with a clearance hole in that layer) and the plane nets it runs over.
 pub fn return_paths(b: &Board, rules: &[ReturnPath]) -> Vec<(PlaneGap, f64)> {
     let st = stack(b);
     let mut fills: BTreeMap<String, Vec<PolyIndex>> = BTreeMap::new();
@@ -904,15 +924,22 @@ pub fn return_paths(b: &Board, rules: &[ReturnPath]) -> Vec<(PlaneGap, f64)> {
     }
     let vias: Vec<P> = b.vias.iter().map(|v| (v.x, v.y)).collect();
     let via_net: Vec<&str> = b.vias.iter().map(|v| v.net.as_str()).collect();
+    // the copper layers a via spans: a blind or buried via has no hole in a layer it does not reach (review 32, 3)
+    let reaches = |k: usize, l: &str| -> bool {
+        let ends: Vec<usize> = b.vias[k].layers.iter().filter_map(|l| st.index(l)).collect();
+        let (lo, hi) = (ends.iter().copied().min().unwrap_or(0), ends.iter().copied().max().unwrap_or(st.layers.len() - 1));
+        st.index(l).is_some_and(|i| lo <= i && i <= hi)
+    };
     let mut out = vec![];
     for r in rules {
         let (nets, _) = expand(b, &r.nets);
         let anti = r.antipad_mm.unwrap_or(0.45);
         let max_bare = r.max_bare_mm.unwrap_or(0.05);
-        // a via joined to a fill of its own net on a layer has no clearance hole there and excuses nothing (review
-        // 30, 9). Joined means that fill holds the via's centre: on a split plane a via passes through other nets'
-        // fills with an antipad, even when its own net is poured elsewhere on the layer (review 31, 2)
-        let joined: BTreeMap<&String, Vec<bool>> = fills.iter().map(|(l, fs)| (l, (0..vias.len()).map(|k| fs.iter().any(|p| p.net == via_net[k] && p.contains(vias[k]))).collect())).collect();
+        // a via excuses the samples round it on a layer only where it has a clearance hole there: it reaches the
+        // layer (review 32, 3), some fill of another net lies within `anti` of its centre (review 32, 1: a via of
+        // the plane's own net standing in a gap of that plane has no hole, and the gap is bare), and no fill of its
+        // own net holds its centre (review 30, 9 and 31, 2: such a via is joined to that fill, whatever is round it)
+        let holed: BTreeMap<&String, Vec<bool>> = fills.iter().map(|(l, fs)| (l, (0..vias.len()).map(|k| reaches(k, l) && fs.iter().any(|p| p.net != via_net[k] && p.near(vias[k], anti)) && !fs.iter().any(|p| p.net == via_net[k] && p.contains(vias[k]))).collect())).collect();
         let mut acc: BTreeMap<(String, String, String), (f64, f64, BTreeSet<String>)> = BTreeMap::new();
         let runs = b.tracks.iter().map(|t| (&t.net, &t.layer, vec![(t.x0, t.y0), (t.x1, t.y1)])).chain(b.arcs.iter().map(|a| (&a.net, &a.layer, a.pts.clone())));
         for (net, layer, pts) in runs {
@@ -929,7 +956,7 @@ pub fn return_paths(b: &Board, rules: &[ReturnPath]) -> Vec<(PlaneGap, f64)> {
                     let q = (a.0 + (c.0 - a.0) * f, a.1 + (c.1 - a.1) * f);
                     let near: Vec<usize> = (0..vias.len()).filter(|&k| dist(vias[k], q) < anti).collect();
                     for rl in &refs {
-                        if near.iter().any(|&k| !joined.get(rl).is_some_and(|j| j[k])) {
+                        if near.iter().any(|&k| holed.get(rl).is_some_and(|h| h[k])) {
                             continue;
                         }
                         let hit: Vec<&String> = fills.get(rl).map(|fs| fs.iter().filter(|p| p.contains(q)).map(|p| &p.net).collect()).unwrap_or_default();

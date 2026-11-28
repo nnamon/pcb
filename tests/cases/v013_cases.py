@@ -53,7 +53,7 @@ def project(name, variant, groups, layers=4, fab="jlcpcb-4layer-1.6mm", extra=""
     os.makedirs(d, exist_ok=True)
     if variant:
         subprocess.run([sys.executable, os.path.join(here, "..", "lib", "length_board.py"), variant, os.path.join(d, "board.kicad_pcb")], check=True)
-    open(os.path.join(d, "pcb.toml"), "w").write(f'schema = 1\n[project]\nname = "len"\nversion = "0.1.0"\nboard = "board.kicad_pcb"\nlayers = {layers}\nfab = "{fab}"\npcb = "0.14"\n\n{groups}\n{extra}')
+    open(os.path.join(d, "pcb.toml"), "w").write(f'schema = 1\n[project]\nname = "len"\nversion = "0.1.0"\nboard = "board.kicad_pcb"\nlayers = {layers}\nfab = "{fab}"\npcb = "0.15"\n\n{groups}\n{extra}')
     return d
 
 
@@ -390,6 +390,31 @@ want("return-path (review 31, 2): pcb check has no return-path finding on it", n
 d = custom("r31_joined_via", L.HEAD + slot + L.zone("X", "In1.Cu", (20.2, y + 0.06, 20.6, y + 0.3)) + ")\n", group(["S"]), extra=rp)
 q = run("quality", "--project", d)
 want("return-path (review 31, 2): a via inside a fill of its own net excuses nothing", [x["bare_mm"] for x in q["data"].get("return_path", [])] == [0.8], q["data"].get("return_path"))
+
+# source: review 32, 1 (probe32.py r30_9_as_0131): review 30, 9's board as 0.13.1 had it, a GND via 0.1 mm beside S
+# in the 0.8 mm slot with no GND fill round it. The only fill near the via is its own net's, so it has no clearance
+# hole in In1.Cu and the slot is 0.8 mm bare. 0.14.0 read the via as unjoined and excused the slot: 0 mm
+d = custom("r32_slot_gnd_via_bare", L.HEAD + parts() + L.straight("R") + L.straight("S") + L.zone("GND", "In1.Cu", (1, 15, 20, 25)) + L.zone("GND", "In1.Cu", (20.8, 15, 39, 25)) + L.via((20.4, y + 0.1), "GND") + ")\n", group(["S"]), extra=rp)
+q = run("quality", "--project", d)
+want("return-path (review 32, 1): a GND via in a slot of the GND plane, no GND copper round it, leaves the slot 0.8 mm bare", [x["bare_mm"] for x in q["data"].get("return_path", [])] == [0.8], q["data"].get("return_path"))
+r = run("check", "--project", d, "--work", os.path.join(d, "w"))
+want("return-path (review 32, 1): pcb check finds S F.Cu bare In1.Cu on it", any(x["check"] == "return-path" and x["item"] == "S F.Cu bare In1.Cu" for x in r["data"].get("findings", [])), [x for x in r["data"].get("findings", []) if x["check"] == "return-path"])
+
+# source: review 32, 3: S on B.Cu over a 0.8 mm slot in the GND plane on In2.Cu, with a blind X via (F.Cu to In1.Cu)
+# 0.1 mm beside it in the slot. The via does not reach In2.Cu, so it has no hole there: 0.8 mm bare. 0.14.0 excused
+# the slot round it (0 mm). A through X via in the same place has its hole in In2.Cu and excuses the slot
+for kind, layers, bare in (("blind", '"F.Cu" "In1.Cu"', 0.8), ("through", '"F.Cu" "B.Cu"', 0.0)):
+    xv = L.via((20.4, y + 0.1), "X").replace('"F.Cu" "B.Cu"', layers).replace("(via ", "(via blind " if kind == "blind" else "(via ")
+    body = parts() + L.straight("R") + L.seg((5, y), (12, y), "S") + L.via((12, y), "S") + L.seg((12, y), (28, y), "S", "B.Cu") + L.via((28, y), "S") + L.seg((28, y), (35, y), "S") + L.zone("GND", "In2.Cu", (1, 15, 20, 25)) + L.zone("GND", "In2.Cu", (20.8, 15, 39, 25)) + xv
+    d = custom("r32_" + kind + "_via", L.HEAD + body + ")\n", group(["S"]), extra='[[return_path]]\nnets = ["S"]\nlayers = { "B.Cu" = ["In2.Cu"] }\nwhy = "test"\n')
+    q = run("quality", "--project", d)
+    want(f"return-path (review 32, 3): a {kind} X via in the slot on In2.Cu leaves {bare} mm bare under S on B.Cu", [x["bare_mm"] for x in q["data"].get("return_path", [])] == [bare], q["data"].get("return_path"))
+
+# source: review 32, 2: a pair whose partner N has no track. P's entry says no coupled gain was tried
+d = custom("r32_pair_no_n", L.HEAD + parts() + L.bumpy("R", 1.0, at=10) + L.straight("P") + ")\n", pair_g)
+r, w = tuned(d)
+pres = result(r, "P")
+want("tune pair (review 32, 2): a partner with no length gets no coupled gain, and the member's entry says so", r["outcome"] == "rejected" and pres and "N has no length, so no coupled gain was tried" in pres["done"], (r["outcome"], pres, r["data"].get("members")))
 
 # source: review 30, 11 (probe.py P7): with no layers, a signal layer's references are the neighbours that hold a fill
 body = parts() + L.straight("R") + L.seg((5, y), (12, y), "S") + L.via((12, y), "S") + L.seg((12, y), (28, y), "S", "In1.Cu") + L.via((28, y), "S") + L.seg((28, y), (35, y), "S") + L.zone("GND", "In2.Cu", (1, 1, 39, 55)) + L.zone("GND", "In1.Cu", (1, 1, 39, 55))

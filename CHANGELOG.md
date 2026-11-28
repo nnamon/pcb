@@ -2,6 +2,21 @@
 
 The minor version is the milestone (see "Milestones" in `DESIGN.md`): 0.4.0 is M4. A patch is a fix within a milestone. Review reports are in `docs/reviews/`.
 
+## 0.15.0 (29 Nov 2026)
+
+Review 32's findings on 0.14.0 (`docs/reviews/32_0.14.0.md`): 3 minor, closed there. A new MINOR because the `return-path` via rule below can make a board that passed 0.14.0's `pcb check` fail, which `AGENTS.md` keeps for a MINOR. A project on `"0.14"` moves its `[project] pcb` pin to `"0.15"` and runs `pcb check` again.
+
+These can fail a board that passed 0.14.0's `pcb check`, both in the `return-path` via rule:
+
+- **A via of the plane's own net in a gap of that plane** (review 32, 1): a via excuses the track round it on a reference layer only when some fill of another net lies within `antipad_mm` of its centre, so it has a clearance hole cut there. 0.14.0 excused any via with no fill of its own net at its centre, so a GND via standing in a slot of the GND plane hid the slot: review 30, 9's 0.13.1 board read 0 mm bare, and reads 0.8 mm and a `return-path` finding now. The same rule means that on a reference layer with no fill at all no via excuses anything; that track was bare already.
+- **Blind and buried vias** (review 32, 3): a via excuses track only on the layers its span reaches. 0.14.0 excused track round a blind F.Cu to In1.Cu via on every reference layer, In2.Cu too, where it has no hole.
+
+Nothing else in 0.15.0 changes what `pcb check` finds: the `pcb tune` change is a case only. No file `pcb release` writes changes. On both am3356-sbc boards the 137 `return_path` rows and the `pcb length` results are the same as 0.14.0's.
+
+- **`return-path`:** the via rule above; `DESIGN.md` (`[[return_path]]`) lists its three conditions.
+- **Examples:** `examples/usb-buck` and `examples/rp2040-dev` pin `"0.15"`, and their `layout` gates were passed again with it.
+- **Tests:** `tests/cases/v013_cases.py` has review 32's cases (`# source: review 32, N`): review 30, 9's 0.13.1 board again (0.8 mm bare and a finding), a blind and a through X via in a slot under B.Cu track, and a `pcb tune` pair whose partner has no track (`N has no length, so no coupled gain was tried`, the 0.14.0 message that had no case).
+
 ## 0.14.0 (28 Nov 2026)
 
 0.13.1 released as a MINOR, with review 31's findings on it (`docs/reviews/31_0.13.1.md`): 2 should-fix and 4 minor, closed there. A new MINOR because two of 0.13.1's fixes can make a board that passed 0.13.0's `pcb check` fail, which `AGENTS.md` keeps for a MINOR (review 31, 1). A project on `"0.13"` moves its `[project] pcb` pin to `"0.14"` and runs `pcb check` again. 0.13.0 and 0.13.1 were never tagged, pushed or merged; their `TAGS.tsv` lines stay.
