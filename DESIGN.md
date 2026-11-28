@@ -608,6 +608,8 @@ A member's length is the shortest path from one of its start pads to one of its 
 - some fill of another net lies within `antipad_mm` of its centre, the copper its hole is cut from. A via of the plane's own net standing in a gap of that plane, with only its own net's fill near it, has no hole, and the gap is bare (review 32, 1). On a layer with no fill no via excuses anything, and the track there is bare anyway;
 - no fill of its own net holds its centre.
 
+`antipad_mm` must be at least the largest clearance-hole radius of any via near the nets judged. The other net's fill that marks a via as holed is looked for within `antipad_mm` of the via's centre, and that fill only starts at the hole's edge, so a via whose hole is wider than `antipad_mm` counts as having none and excuses nothing: the whole hole reads bare, not only the part beyond `antipad_mm`. 0.14.0 excused the part within `antipad_mm` (review 33, 1). The default 0.45 mm covers a 0.40 mm via with 0.12 mm zone clearance (radius 0.32 mm) with room to spare; raise it for larger vias or clearances.
+
 0.14.0 excused a via with no own-net fill at its centre, so a stitching via dropped in the gap between two pours of its own net hid the gap. On both am3356-sbc boards the 137 rows are the same as 0.14.0's, to the micrometre. Fills are read as the board holds them: refill before judging. Large planes are bucketed by y in 0.5 mm bands, so a 100,000-point GND fill costs a few edges per lookup. `pcb quality` lists each in `data.return_path`. On both am3356-sbc boards: no bare track and no split, as the project's script found.
 
 ### `pcb tune`
