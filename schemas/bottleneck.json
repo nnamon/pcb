@@ -1,0 +1,209 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "urn:pcb:bottleneck",
+ "title": "pcb bottleneck output",
+ "allOf": [
+  {
+   "$ref": "urn:pcb:envelope"
+  }
+ ],
+ "properties": {
+  "schema": {
+   "const": "pcb/bottleneck/1"
+  }
+ },
+ "if": {
+  "properties": {
+   "outcome": {
+    "enum": [
+     "done"
+    ]
+   }
+  }
+ },
+ "then": {
+  "properties": {
+   "data": {
+    "type": "object",
+    "required": [
+     "rules",
+     "layers",
+     "open_nets",
+     "summary",
+     "nets"
+    ],
+    "properties": {
+     "rules": {
+      "type": "object",
+      "required": [
+       "board_clearance_mm",
+       "clearance_mm",
+       "edge_mm",
+       "hole_to_hole_mm",
+       "via_mm",
+       "drill_mm"
+      ]
+     },
+     "layers": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "open_nets": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "summary": {
+      "type": "object",
+      "additionalProperties": {
+       "type": "integer",
+       "minimum": 0
+      }
+     },
+     "nets": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "required": [
+        "net",
+        "status",
+        "verdict",
+        "islands",
+        "width_mm",
+        "gap_mm",
+        "region",
+        "corridor_mm",
+        "used_mm",
+        "spare_mm",
+        "needed_mm",
+        "blockers",
+        "suggested_waypoints"
+       ],
+       "properties": {
+        "net": {
+         "type": "string"
+        },
+        "status": {
+         "enum": [
+          "open",
+          "connected"
+         ]
+        },
+        "verdict": {
+         "enum": [
+          "clear",
+          "shoveable",
+          "rip_or_layer",
+          "blocked_locked",
+          "saturated",
+          "connected"
+         ]
+        },
+        "islands": {
+         "type": "integer",
+         "minimum": 0
+        },
+        "width_mm": {
+         "type": "number"
+        },
+        "gap_mm": {
+         "type": "number"
+        },
+        "region": {
+         "type": [
+          "array",
+          "null"
+         ],
+         "minItems": 4,
+         "maxItems": 4,
+         "items": {
+          "type": "number"
+         }
+        },
+        "corridor_mm": {
+         "type": [
+          "number",
+          "null"
+         ]
+        },
+        "used_mm": {
+         "type": [
+          "number",
+          "null"
+         ]
+        },
+        "spare_mm": {
+         "type": [
+          "number",
+          "null"
+         ]
+        },
+        "needed_mm": {
+         "type": [
+          "number",
+          "null"
+         ]
+        },
+        "blockers": {
+         "type": "array",
+         "items": {
+          "type": "object",
+          "required": [
+           "kind",
+           "net",
+           "layer",
+           "locked",
+           "critical",
+           "at",
+           "uuid",
+           "width_mm",
+           "corridor_mm",
+           "spare_mm",
+           "needed_mm"
+          ],
+          "properties": {
+           "kind": { "type": "string" },
+           "net": { "type": "string" },
+           "layer": { "type": "string" },
+           "locked": { "type": "boolean" },
+           "critical": { "type": "boolean" },
+           "at": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "number" } },
+           "uuid": { "type": ["string", "null"] },
+           "width_mm": { "type": ["number", "null"] },
+           "corridor_mm": { "type": ["number", "null"] },
+           "spare_mm": { "type": ["number", "null"] },
+           "needed_mm": { "type": ["number", "null"] }
+          }
+         }
+        },
+        "suggested_waypoints": {
+         "type": "array",
+         "items": {
+          "type": "object",
+          "required": [
+           "x",
+           "y",
+           "layer"
+          ],
+          "properties": {
+           "x": {
+            "type": "number"
+           },
+           "y": {
+            "type": "number"
+           },
+           "layer": {
+            "type": "string"
+           }
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ }
+}

@@ -33,6 +33,7 @@ mod render;
 mod route;
 mod scaffold;
 mod sexpr;
+mod shove;
 mod stamp;
 mod symbol;
 mod sync;
@@ -353,6 +354,111 @@ enum Cmd {
         #[arg(short, long)]
         out: Option<String>,
     },
+    /// Diagnose open nets: minimum-blocker cut, perpendicular corridor capacity, verdict (clear, shoveable,
+    /// rip_or_layer, blocked_locked or saturated), render region and suggested waypoints. Read-only.
+    Bottleneck {
+        board: String,
+        /// Only these nets (comma-separated; default: every open net on the board)
+        #[arg(long, value_delimiter = ',')]
+        net: Vec<String>,
+        /// Copper layers to search (comma-separated; default: all copper layers on the board)
+        #[arg(long, value_delimiter = ',')]
+        layers: Vec<String>,
+        /// Override track width in mm
+        #[arg(long)]
+        width: Option<f64>,
+        /// Override copper clearance in mm
+        #[arg(long)]
+        clearance: Option<f64>,
+        /// Override via diameter in mm
+        #[arg(long)]
+        via: Option<f64>,
+        /// Override via drill diameter in mm
+        #[arg(long)]
+        drill: Option<f64>,
+        /// Maximum distance (mm) an unlocked via may shift when judging escape room
+        #[arg(long, default_value_t = 2.0)]
+        max_shove_mm: f64,
+        /// Optional pcb.toml (or folder holding it) for critical nets and per-net widths
+        #[arg(long)]
+        project: Option<String>,
+        /// Treat locked non-critical tracks and vias as movable
+        #[arg(long)]
+        unlock: bool,
+    },
+    /// Push-and-shove router, interactive track/via dragger and gap opener. Displaces colliding unlocked copper
+    /// within board clearances, emits pcb edit operations, checks joins and gates the result through KiCad DRC.
+    Shove {
+        board: String,
+        /// Route these open nets (comma-separated) with push-and-shove
+        #[arg(long, value_delimiter = ',')]
+        net: Vec<String>,
+        /// Route every open non-critical net (ordered clear, shoveable, rip_or_layer)
+        #[arg(long)]
+        all: bool,
+        /// Explicit waypoints for a single --net: "x,y,layer;x,y,layer;..."
+        #[arg(long)]
+        waypoints: Option<String>,
+        /// Drag one track (by uuid, or "net,layer,x0,y0,x1,y1") to pass through --to
+        #[arg(long)]
+        drag_track: Option<String>,
+        /// Drag one via (by uuid, or "net,x,y") to --to, reconnecting attached tracks
+        #[arg(long)]
+        drag_via: Option<String>,
+        /// Target "x,y" (mm) for --drag-track or --drag-via
+        #[arg(long)]
+        to: Option<String>,
+        /// Spread unlocked tracks around "x,y" (mm) on --layer to open a clear copper slot of --gap mm
+        #[arg(long)]
+        open_gap: Option<String>,
+        /// Copper layer for --open-gap
+        #[arg(long)]
+        layer: Option<String>,
+        /// Clear copper-to-copper slot width in mm for --open-gap
+        #[arg(long)]
+        gap: Option<f64>,
+        /// Spread normal axis for --open-gap: x, y or auto
+        #[arg(long, default_value = "auto")]
+        axis: String,
+        /// Copper layers allowed for routing and crossing walkarounds (default: all board copper layers)
+        #[arg(long, value_delimiter = ',')]
+        layers: Vec<String>,
+        /// Override route track width in mm
+        #[arg(long)]
+        width: Option<f64>,
+        /// Override copper clearance in mm
+        #[arg(long)]
+        clearance: Option<f64>,
+        /// Override via diameter in mm
+        #[arg(long)]
+        via: Option<f64>,
+        /// Override via drill diameter in mm
+        #[arg(long)]
+        drill: Option<f64>,
+        /// Maximum displacement (mm) of any shoved neighbor track or via
+        #[arg(long, default_value_t = 2.0)]
+        max_shove_mm: f64,
+        /// Maximum number of neighbor nets shoved by one operation
+        #[arg(long, default_value_t = 6)]
+        max_shoved_nets: usize,
+        /// Optional pcb.toml (or folder holding it) for critical nets, per-net widths and drc_allow
+        #[arg(long)]
+        project: Option<String>,
+        /// Allow shoving or dragging locked non-critical copper (critical nets are still refused)
+        #[arg(long)]
+        unlock: bool,
+        /// Write the pcb edit operations JSON to this file and stop: no board is written
+        #[arg(long)]
+        ops_out: Option<String>,
+        /// Plan and check through pcb edit without running DRC or writing a board
+        #[arg(long)]
+        dry_run: bool,
+        #[arg(long, default_value = "pcb_work/shove")]
+        work: String,
+        /// Output board (default: overwrite the input board)
+        #[arg(short, long)]
+        out: Option<String>,
+    },
     /// The project's state: version against VERSION and TAGS.tsv, gates, decisions, the board, its DRC, and
     /// anything in pcb.toml that is wrong or does not match the board. The first command to run in a session.
     Status {
@@ -546,6 +652,8 @@ fn command_name(c: &Cmd) -> &'static str {
         Cmd::Quality { .. } => "quality",
         Cmd::Length { .. } => "length",
         Cmd::Tune { .. } => "tune",
+        Cmd::Bottleneck { .. } => "bottleneck",
+        Cmd::Shove { .. } => "shove",
         Cmd::Zone { .. } => "zone",
         Cmd::CompareGerbers { .. } => "compare-gerbers",
         Cmd::Art { .. } => "art",
@@ -1042,6 +1150,60 @@ fn run(cli: Cli) -> Result<Reply> {
         Cmd::Status { project: proj, no_drc, work } => status(&proj, no_drc, &work),
         Cmd::Length { project: proj, group } => length_report(&proj, group.as_deref()),
         Cmd::Tune { project: proj, group, nets, unlock, ops_out, work, out } => tune_cmd(&proj, group.as_deref(), &nets, unlock, ops_out.as_deref(), &work, out.as_deref()),
+        Cmd::Bottleneck { board, net, layers, width, clearance, via, drill, max_shove_mm, project: proj, unlock } => {
+            bottleneck_cmd(&board, &net, &layers, width, clearance, via, drill, max_shove_mm, proj.as_deref(), unlock)
+        }
+        Cmd::Shove {
+            board,
+            net,
+            all,
+            waypoints,
+            drag_track,
+            drag_via,
+            to,
+            open_gap,
+            layer,
+            gap,
+            axis,
+            layers,
+            width,
+            clearance,
+            via,
+            drill,
+            max_shove_mm,
+            max_shoved_nets,
+            project: proj,
+            unlock,
+            ops_out,
+            dry_run,
+            work,
+            out,
+        } => shove_cmd(
+            &board,
+            &net,
+            all,
+            waypoints.as_deref(),
+            drag_track.as_deref(),
+            drag_via.as_deref(),
+            to.as_deref(),
+            open_gap.as_deref(),
+            layer.as_deref(),
+            gap,
+            &axis,
+            &layers,
+            width,
+            clearance,
+            via,
+            drill,
+            max_shove_mm,
+            max_shoved_nets,
+            proj.as_deref(),
+            unlock,
+            ops_out.as_deref(),
+            dry_run,
+            &work,
+            out.as_deref(),
+        ),
         Cmd::Quality { project: proj, top } => {
             let l = project::load(&project::locate(&proj))?;
             let b = board::Board::load(&l.board_path().to_string_lossy())?;
@@ -1506,6 +1668,204 @@ fn status(proj: &str, no_drc: bool, work: &str) -> Result<Reply> {
     // a file with problems is refused, with everything else still reported
     let error = (!problems.is_empty()).then(|| ("config".to_string(), format!("{} problem(s) in {}", problems.len(), path.display())));
     Ok(Reply { outcome: if problems.is_empty() { Outcome::Done } else { Outcome::Refused }, error, written: None, warnings, human, data })
+}
+
+fn load_shove_project(proj: Option<&str>) -> Result<(std::collections::BTreeSet<String>, std::collections::BTreeMap<String, f64>, Vec<project::DrcAllow>)> {
+    let Some(p) = proj else {
+        return Ok((Default::default(), Default::default(), vec![]));
+    };
+    let l = project::load(&project::locate(p))?;
+    let mut crit = std::collections::BTreeSet::new();
+    let mut widths = std::collections::BTreeMap::new();
+    for (net, rule) in &l.project.nets {
+        if rule.class.as_deref() == Some("critical") {
+            crit.insert(net.clone());
+        }
+        if let Some(w) = rule.width_mm {
+            widths.insert(net.clone(), w);
+        }
+    }
+    Ok((crit, widths, l.project.drc_allow.clone()))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn bottleneck_cmd(
+    board: &str,
+    nets: &[String],
+    layers: &[String],
+    width: Option<f64>,
+    clearance: Option<f64>,
+    via: Option<f64>,
+    drill: Option<f64>,
+    max_shove_mm: f64,
+    proj: Option<&str>,
+    unlock: bool,
+) -> Result<Reply> {
+    let (crit, widths, _) = load_shove_project(proj)?;
+    let opts = shove::BottleneckOpts {
+        nets,
+        layers,
+        width_mm: width,
+        clearance_mm: clearance,
+        via_mm: via,
+        drill_mm: drill,
+        max_shove_mm,
+        critical_nets: &crit,
+        net_widths: &widths,
+        unlock,
+    };
+    let r = shove::bottleneck(board, &opts)?;
+    let mut human = format!(
+        "{} open net(s) on {} layer(s) (clearance {} mm)",
+        r.open_nets,
+        r.layers.len(),
+        r.rules.clearance_mm
+    );
+    if !r.summary.is_empty() {
+        let parts: Vec<String> = r.summary.iter().map(|(k, v)| format!("{k} {v}")).collect();
+        human += &format!(": {}", parts.join(", "));
+    }
+    for n in &r.nets {
+        let spare = match (n.spare_mm, n.needed_mm) {
+            (Some(s), Some(nd)) => format!(", spare {s:.3} mm / need {nd:.3} mm"),
+            _ => String::new(),
+        };
+        human += &format!("\n  {:<24} {:<14} islands {} gap {:.2} mm, {} blocker(s){spare}", n.net, n.verdict, n.islands, n.gap_mm, n.blockers.len());
+    }
+    Ok(Reply { outcome: Outcome::Done, error: None, written: None, warnings: vec![], human, data: serde_json::to_value(&r)? })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn shove_cmd(
+    board: &str,
+    nets: &[String],
+    all: bool,
+    waypoints: Option<&str>,
+    drag_track: Option<&str>,
+    drag_via: Option<&str>,
+    to: Option<&str>,
+    open_gap: Option<&str>,
+    layer: Option<&str>,
+    gap: Option<f64>,
+    axis: &str,
+    layers: &[String],
+    width: Option<f64>,
+    clearance: Option<f64>,
+    via: Option<f64>,
+    drill: Option<f64>,
+    max_shove_mm: f64,
+    max_shoved_nets: usize,
+    proj: Option<&str>,
+    unlock: bool,
+    ops_out: Option<&str>,
+    dry_run: bool,
+    work: &str,
+    out: Option<&str>,
+) -> Result<Reply> {
+    let route_mode = !nets.is_empty() || all;
+    let mode_count = usize::from(route_mode) + usize::from(drag_track.is_some()) + usize::from(drag_via.is_some()) + usize::from(open_gap.is_some());
+    if mode_count != 1 {
+        return Err(contract::refused("usage", "choose exactly one mode: --net/--all, --drag-track, --drag-via, or --open-gap"));
+    }
+    if !nets.is_empty() && all {
+        return Err(contract::refused("usage", "--net and --all cannot be used together"));
+    }
+    if (ops_out.is_some() || dry_run) && out.is_some() {
+        return Err(contract::refused("usage", "--out cannot be combined with --ops-out or --dry-run"));
+    }
+    if waypoints.is_some() && !(nets.len() == 1 && !all) {
+        return Err(contract::refused("usage", "--waypoints requires a single --net"));
+    }
+    if (drag_track.is_some() || drag_via.is_some()) && to.is_none() {
+        return Err(contract::refused("usage", "--drag-track and --drag-via require --to x,y"));
+    }
+    if to.is_some() && drag_track.is_none() && drag_via.is_none() {
+        return Err(contract::refused("usage", "--to is only used with --drag-track or --drag-via"));
+    }
+    if open_gap.is_some() && (layer.is_none() || gap.is_none()) {
+        return Err(contract::refused("usage", "--open-gap requires --layer and --gap"));
+    }
+    if (layer.is_some() || gap.is_some()) && open_gap.is_none() {
+        return Err(contract::refused("usage", "--layer and --gap are only used with --open-gap"));
+    }
+
+    let mode = if route_mode {
+        let wps = match waypoints {
+            Some(s) => shove::parse_waypoints(s)?,
+            None => vec![],
+        };
+        shove::ShoveMode::Route { nets: nets.to_vec(), all, waypoints: wps }
+    } else if let Some(target) = drag_track {
+        let to_p = shove::parse_xy(to.unwrap(), "--to")?;
+        shove::ShoveMode::DragTrack { target: target.to_string(), to: to_p }
+    } else if let Some(target) = drag_via {
+        let to_p = shove::parse_xy(to.unwrap(), "--to")?;
+        shove::ShoveMode::DragVia { target: target.to_string(), to: to_p }
+    } else {
+        let at_p = shove::parse_xy(open_gap.unwrap(), "--open-gap")?;
+        shove::ShoveMode::OpenGap { at: at_p, layer: layer.unwrap().to_string(), gap_mm: gap.unwrap(), axis: axis.to_string() }
+    };
+
+    let (crit, widths, allow) = load_shove_project(proj)?;
+    let opts = shove::ShoveOpts {
+        mode,
+        layers,
+        width_mm: width,
+        clearance_mm: clearance,
+        via_mm: via,
+        drill_mm: drill,
+        max_shove_mm,
+        max_shoved_nets,
+        unlock,
+        dry_run,
+        critical_nets: &crit,
+        net_widths: &widths,
+        drc_allow: &allow,
+    };
+    let out_path = out.unwrap_or(board);
+    let r = shove::run(board, &opts, ops_out, out_path, std::path::Path::new(work))?;
+
+    let mut warnings = vec![];
+    for a in &r.allowed {
+        warnings.push(contract::warn("drc-allowed", a.clone()));
+    }
+    if !r.blocked.is_empty() {
+        warnings.push(contract::warn("shove-blocked", format!("could not complete: {}", r.blocked.join(", "))));
+    }
+    let rejected = !r.regressions.is_empty() || (!r.blocked.is_empty() && r.ops.is_empty());
+
+    let mut human = format!("pcb shove ({}): {} edit op(s), {} neighbor net(s) shoved", r.mode, r.ops.len(), r.shoved_nets.len());
+    for rn in &r.routed {
+        let st = if rn.connected { "connected" } else { "blocked" };
+        human += &format!("\n  {:<24} {st} ({} -> {} islands, +{} seg, +{} via)", rn.net, rn.before_islands, rn.after_islands, rn.segments_added, rn.vias_added);
+    }
+    for sn in &r.shoved_nets {
+        human += &format!("\n  shoved {:<18} {} track(s), {} via(s), max {:.3} mm ({})", sn.net, sn.tracks_moved, sn.vias_moved, sn.max_displacement_mm, sn.method);
+    }
+    if let Some(ref w) = r.written {
+        if ops_out.is_some() {
+            human += &format!("\nwrote operations to {w}");
+        } else {
+            human += &format!("\nwrote {w}: DRC {} -> {}", r.drc_total_before, r.drc_total_after);
+        }
+    } else if dry_run {
+        human += "\ndry-run: no board written";
+    }
+    if !r.allowed.is_empty() {
+        human += &format!("\nallowed: {}", r.allowed.join("; "));
+    }
+    if !r.regressions.is_empty() {
+        human += &format!("\nregressions: {}", r.regressions.join("; "));
+    }
+
+    Ok(Reply {
+        outcome: if rejected { Outcome::Rejected } else { Outcome::Done },
+        error: None,
+        written: r.written.clone(),
+        warnings,
+        human,
+        data: serde_json::to_value(&r)?,
+    })
 }
 
 #[cfg(test)]

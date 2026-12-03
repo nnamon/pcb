@@ -42,13 +42,13 @@ const VIA_PENALTY: f64 = 2.0;
 const SELF_CLEAR: f64 = 0.15;
 const REROUTE_TRIES: usize = 400;
 
-fn round6(p: P) -> P {
+pub(crate) fn round6(p: P) -> P {
     ((p.0 * 1e6).round() / 1e6, (p.1 * 1e6).round() / 1e6)
 }
 
 // --- distances
 
-fn seg_seg(a: P, b: P, c: P, d: P) -> f64 {
+pub(crate) fn seg_seg(a: P, b: P, c: P, d: P) -> f64 {
     if segs_cross(a, b, c, d) {
         return 0.0;
     }
@@ -59,7 +59,7 @@ fn orient(a: P, b: P, c: P) -> f64 {
     (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0)
 }
 
-fn segs_cross(a: P, b: P, c: P, d: P) -> bool {
+pub(crate) fn segs_cross(a: P, b: P, c: P, d: P) -> bool {
     let (d1, d2, d3, d4) = (orient(c, d, a), orient(c, d, b), orient(a, b, c), orient(a, b, d));
     ((d1 > 0.0 && d2 < 0.0) || (d1 < 0.0 && d2 > 0.0)) && ((d3 > 0.0 && d4 < 0.0) || (d3 < 0.0 && d4 > 0.0))
 }
@@ -101,7 +101,7 @@ fn seg_box(a: P, b: P, hx: f64, hy: f64) -> f64 {
 }
 
 #[derive(Debug, Clone)]
-enum Shape {
+pub(crate) enum Shape {
     /// A track (or an oval pad): the segment and half its width.
     Seg(P, P, f64),
     Circle(P, f64),
@@ -110,7 +110,7 @@ enum Shape {
 }
 
 impl Shape {
-    fn bbox(&self) -> (f64, f64, f64, f64) {
+    pub(crate) fn bbox(&self) -> (f64, f64, f64, f64) {
         match self {
             Shape::Seg(a, b, r) => (a.0.min(b.0) - r, a.1.min(b.1) - r, a.0.max(b.0) + r, a.1.max(b.1) + r),
             Shape::Circle(c, r) => (c.0 - r, c.1 - r, c.0 + r, c.1 + r),
@@ -121,7 +121,7 @@ impl Shape {
         }
     }
     /// Distance from the shape's copper to a segment's centre line.
-    fn to_seg(&self, a: P, b: P) -> f64 {
+    pub(crate) fn to_seg(&self, a: P, b: P) -> f64 {
         match self {
             Shape::Seg(p, q, r) => seg_seg(a, b, *p, *q) - r,
             Shape::Circle(c, r) => point_seg_dist(*c, a, b) - r,
@@ -132,7 +132,7 @@ impl Shape {
             }
         }
     }
-    fn to_point(&self, q: P) -> f64 {
+    pub(crate) fn to_point(&self, q: P) -> f64 {
         self.to_seg(q, q)
     }
 }
@@ -161,7 +161,7 @@ fn cells(bb: (f64, f64, f64, f64)) -> impl Iterator<Item = (i32, i32)> {
     (x0..=x1).flat_map(move |x| (y0..=y1).map(move |y| (x, y)))
 }
 
-fn pad_shape(p: &crate::board::Pad) -> Shape {
+pub(crate) fn pad_shape(p: &crate::board::Pad) -> Shape {
     let c = (p.x, p.y);
     match p.shape.as_str() {
         "circle" => Shape::Circle(c, p.w.max(p.h) / 2.0),

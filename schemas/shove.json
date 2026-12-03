@@ -1,0 +1,171 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "urn:pcb:shove",
+ "title": "pcb shove output",
+ "allOf": [
+  {
+   "$ref": "urn:pcb:envelope"
+  }
+ ],
+ "properties": {
+  "schema": {
+   "const": "pcb/shove/1"
+  }
+ },
+ "if": {
+  "properties": {
+   "outcome": {
+    "enum": [
+     "done",
+     "rejected"
+    ]
+   }
+  }
+ },
+ "then": {
+  "properties": {
+   "data": {
+    "type": "object",
+    "required": [
+     "mode",
+     "rules",
+     "routed",
+     "shoved_nets",
+     "blocked",
+     "ops",
+     "edit",
+     "fixed",
+     "regressions",
+     "allowed",
+     "drc_total_before",
+     "drc_total_after",
+     "written"
+    ],
+    "properties": {
+     "mode": {
+      "enum": [
+       "route",
+       "drag-track",
+       "drag-via",
+       "open-gap"
+      ]
+     },
+     "rules": {
+      "type": "object",
+      "required": [
+       "board_clearance_mm",
+       "clearance_mm",
+       "edge_mm",
+       "hole_to_hole_mm",
+       "via_mm",
+       "drill_mm"
+      ]
+     },
+     "routed": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "required": [
+        "net",
+        "connected",
+        "before_islands",
+        "after_islands",
+        "segments_added",
+        "vias_added",
+        "shoved_nets",
+        "blocked_at",
+        "blockers",
+        "done"
+       ],
+       "properties": {
+        "net": { "type": "string" },
+        "connected": { "type": "boolean" },
+        "before_islands": { "type": "integer", "minimum": 0 },
+        "after_islands": { "type": "integer", "minimum": 0 },
+        "segments_added": { "type": "integer", "minimum": 0 },
+        "vias_added": { "type": "integer", "minimum": 0 },
+        "shoved_nets": { "type": "array", "items": { "type": "string" } },
+        "blocked_at": { "type": ["array", "null"], "minItems": 2, "maxItems": 2, "items": { "type": "number" } },
+        "blockers": { "type": "array", "items": { "type": "object", "required": ["kind", "net", "layer", "locked", "critical", "at"] } },
+        "done": { "type": "array", "items": { "type": "string" } }
+       }
+      }
+     },
+     "shoved_nets": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "required": [
+        "net",
+        "tracks_moved",
+        "vias_moved",
+        "max_displacement_mm",
+        "method"
+       ],
+       "properties": {
+        "net": { "type": "string" },
+        "tracks_moved": { "type": "integer", "minimum": 0 },
+        "vias_moved": { "type": "integer", "minimum": 0 },
+        "max_displacement_mm": { "type": "number" },
+        "method": { "type": "string" }
+       }
+      }
+     },
+     "blocked": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "ops": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "required": [
+        "op"
+       ]
+      }
+     },
+     "edit": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "fixed": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "regressions": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "allowed": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "drc_total_before": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "drc_total_after": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "written": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    }
+   }
+  }
+ }
+}
