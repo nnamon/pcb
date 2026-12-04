@@ -27,8 +27,11 @@ use std::path::Path;
 
 /// Extra clearance margin (mm) added when pushing copper so floating-point rounding never lands inside DRC.
 const SHOVE_EPS: f64 = 0.008;
-/// Maximum domino cascade recursion depth.
-const MAX_DEPTH: usize = 8;
+/// Maximum domino cascade recursion depth in local Pass 2 geometric shoving.
+const MAX_DEPTH: usize = 6;
+/// Maximum neighbor nets displaced by local Pass 2 geometric shoving (larger multi-net tangles are
+/// handled cleanly by Pass 3 PathFinder up to the full `max_shoved_nets`).
+const PASS2_MAX_NETS: usize = 6;
 /// Maximum ray distance (mm) cast perpendicular to a track blocker during corridor capacity analysis.
 const CORRIDOR_RAY_MM: f64 = 4.0;
 /// Minimum self-clearance (mm) kept between a track and unrelated copper of its own net.
@@ -164,72 +167,72 @@ pub struct ShoveReport {
 // --- mutable geometric scene
 
 #[derive(Debug, Clone)]
-struct MTrack {
-    net: String,
-    layer: usize,
-    a: P,
-    b: P,
-    width: f64,
-    locked: bool,
-    critical: bool,
-    uuid: Option<String>,
-    orig_idx: Option<usize>,
+pub(crate) struct MTrack {
+    pub(crate) net: String,
+    pub(crate) layer: usize,
+    pub(crate) a: P,
+    pub(crate) b: P,
+    pub(crate) width: f64,
+    pub(crate) locked: bool,
+    pub(crate) critical: bool,
+    pub(crate) uuid: Option<String>,
+    pub(crate) orig_idx: Option<usize>,
     /// Cumulative displacement (mm) from the track's original position across multi-step shoves.
-    cum_shift: f64,
-    alive: bool,
+    pub(crate) cum_shift: f64,
+    pub(crate) alive: bool,
 }
 
 #[derive(Debug, Clone)]
-struct MVia {
-    net: String,
-    x: f64,
-    y: f64,
-    orig_x: f64,
-    orig_y: f64,
-    size: f64,
-    drill: f64,
-    lo: usize,
-    hi: usize,
-    locked: bool,
-    critical: bool,
-    in_pad: bool,
-    uuid: Option<String>,
-    orig_idx: Option<usize>,
-    alive: bool,
+pub(crate) struct MVia {
+    pub(crate) net: String,
+    pub(crate) x: f64,
+    pub(crate) y: f64,
+    pub(crate) orig_x: f64,
+    pub(crate) orig_y: f64,
+    pub(crate) size: f64,
+    pub(crate) drill: f64,
+    pub(crate) lo: usize,
+    pub(crate) hi: usize,
+    pub(crate) locked: bool,
+    pub(crate) critical: bool,
+    pub(crate) in_pad: bool,
+    pub(crate) uuid: Option<String>,
+    pub(crate) orig_idx: Option<usize>,
+    pub(crate) alive: bool,
 }
 
 #[derive(Debug, Clone)]
-struct FixedPad {
-    net: String,
-    x: f64,
-    y: f64,
-    fp: usize,
-    pad: usize,
-    layers: Vec<usize>,
-    shape: Shape,
-    bbox: (f64, f64, f64, f64),
-    is_npth: bool,
+pub(crate) struct FixedPad {
+    pub(crate) net: String,
+    pub(crate) x: f64,
+    pub(crate) y: f64,
+    pub(crate) fp: usize,
+    pub(crate) pad: usize,
+    pub(crate) layers: Vec<usize>,
+    pub(crate) shape: Shape,
+    pub(crate) bbox: (f64, f64, f64, f64),
+    pub(crate) is_npth: bool,
 }
 
 #[derive(Debug, Clone)]
-struct FixedArc {
-    net: String,
-    layer: usize,
-    a: P,
-    b: P,
-    width: f64,
-    locked: bool,
-    critical: bool,
+pub(crate) struct FixedArc {
+    pub(crate) net: String,
+    pub(crate) layer: usize,
+    pub(crate) a: P,
+    pub(crate) b: P,
+    pub(crate) width: f64,
+    pub(crate) locked: bool,
+    pub(crate) critical: bool,
 }
 
 #[derive(Debug, Clone)]
-struct SceneSnap {
-    tracks: Vec<MTrack>,
-    vias: Vec<MVia>,
+pub(crate) struct SceneSnap {
+    pub(crate) tracks: Vec<MTrack>,
+    pub(crate) vias: Vec<MVia>,
 }
 
 #[derive(Debug, Clone)]
-enum Hit {
+pub(crate) enum Hit {
     Track(usize),
     Via(usize),
     Pad { net: String, at: P, layer: usize },
@@ -240,41 +243,43 @@ enum Hit {
 }
 
 #[derive(Debug, Clone)]
-struct Anchor {
-    p: P,
-    layers: Vec<usize>,
+pub(crate) struct Anchor {
+    pub(crate) p: P,
+    pub(crate) layers: Vec<usize>,
 }
 
 #[derive(Debug, Clone)]
-struct Island {
-    anchors: Vec<Anchor>,
+pub(crate) struct Island {
+    pub(crate) anchors: Vec<Anchor>,
 }
 
-struct Scene<'a> {
-    b: &'a Board,
-    st: &'a Stack,
-    tracks: Vec<MTrack>,
-    vias: Vec<MVia>,
-    pads: Vec<FixedPad>,
+pub(crate) struct Scene<'a> {
+    pub(crate) b: &'a Board,
+    pub(crate) st: &'a Stack,
+    pub(crate) tracks: Vec<MTrack>,
+    pub(crate) vias: Vec<MVia>,
+    pub(crate) pads: Vec<FixedPad>,
     /// (centre, hole radius, net) for fixed drilled pads only; alive vias are checked dynamically.
-    pad_holes: Vec<(P, f64, String)>,
-    arcs: Vec<FixedArc>,
-    track_keepouts: Vec<(Vec<usize>, Vec<P>, (f64, f64, f64, f64))>,
-    via_keepouts: Vec<(Vec<usize>, Vec<P>, (f64, f64, f64, f64))>,
-    edge: Vec<(P, P)>,
-    outline_ring: Option<Vec<P>>,
-    bbox: (f64, f64, f64, f64),
+    pub(crate) pad_holes: Vec<(P, f64, String)>,
+    pub(crate) arcs: Vec<FixedArc>,
+    pub(crate) track_keepouts: Vec<(Vec<usize>, Vec<P>, (f64, f64, f64, f64))>,
+    pub(crate) via_keepouts: Vec<(Vec<usize>, Vec<P>, (f64, f64, f64, f64))>,
+    pub(crate) edge: Vec<(P, P)>,
+    pub(crate) outline_ring: Option<Vec<P>>,
+    pub(crate) bbox: (f64, f64, f64, f64),
+    /// Conditional `.kicad_dru` courtyard waivers: `(courtyard_bboxes, require_both, relaxed_hole_to_hole_mm)`.
+    pub(crate) courtyard_h2h: Vec<(Vec<(f64, f64, f64, f64)>, bool, f64)>,
 }
 
 fn poly_bbox(poly: &[P]) -> (f64, f64, f64, f64) {
     poly.iter().fold((f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY), |a, p| (a.0.min(p.0), a.1.min(p.1), a.2.max(p.0), a.3.max(p.1)))
 }
 
-fn bb_overlap(a: (f64, f64, f64, f64), b: (f64, f64, f64, f64)) -> bool {
+pub(crate) fn bb_overlap(a: (f64, f64, f64, f64), b: (f64, f64, f64, f64)) -> bool {
     a.0 <= b.2 && a.2 >= b.0 && a.1 <= b.3 && a.3 >= b.1
 }
 
-fn seg_bb(a: P, b: P, r: f64) -> (f64, f64, f64, f64) {
+pub(crate) fn seg_bb(a: P, b: P, r: f64) -> (f64, f64, f64, f64) {
     (a.0.min(b.0) - r, a.1.min(b.1) - r, a.0.max(b.0) + r, a.1.max(b.1) + r)
 }
 
@@ -319,7 +324,7 @@ fn build_outline_ring(edge: &[(P, P)]) -> Option<Vec<P>> {
     best
 }
 
-fn poly_dist(p: P, poly: &[P]) -> f64 {
+pub(crate) fn poly_dist(p: P, poly: &[P]) -> f64 {
     if point_in_poly(p, poly) {
         return 0.0;
     }
@@ -327,7 +332,7 @@ fn poly_dist(p: P, poly: &[P]) -> f64 {
 }
 
 impl<'a> Scene<'a> {
-    fn build(b: &'a Board, st: &'a Stack, critical: &BTreeSet<String>) -> Scene<'a> {
+    pub(crate) fn build(b: &'a Board, st: &'a Stack, critical: &BTreeSet<String>) -> Scene<'a> {
         let mut pads = vec![];
         let mut pad_holes = vec![];
         for (fi, f) in b.footprints.iter().enumerate() {
@@ -426,31 +431,97 @@ impl<'a> Scene<'a> {
         let edge: Vec<(P, P)> = b.outline.iter().map(|s| ((s.x0, s.y0), (s.x1, s.y1))).collect();
         let outline_ring = build_outline_ring(&edge);
         let bbox = b.bbox();
-        Scene { b, st, tracks, vias, pads, pad_holes, arcs, track_keepouts, via_keepouts, edge, outline_ring, bbox }
+        Scene { b, st, tracks, vias, pads, pad_holes, arcs, track_keepouts, via_keepouts, edge, outline_ring, bbox, courtyard_h2h: vec![] }
     }
 
-    fn snapshot(&self) -> SceneSnap {
+    fn attach_dru_courtyards(&mut self, board_path: &Path) {
+        let Ok(dru) = std::fs::read_to_string(board_path.with_extension("kicad_dru")) else {
+            return;
+        };
+        self.attach_dru_courtyards_str(&dru);
+    }
+
+    fn attach_dru_courtyards_str(&mut self, dru: &str) {
+        let waivers = parse_dru_courtyard_waivers(dru);
+        if waivers.is_empty() {
+            return;
+        }
+        for (refs, require_both, mm) in waivers {
+            let mut boxes = vec![];
+            for f in &self.b.footprints {
+                if !refs.iter().any(|r| r == &f.reference) {
+                    continue;
+                }
+                if let Some(bb) = f.courtyard {
+                    boxes.push(bb);
+                } else if !f.pads.is_empty() {
+                    let mut bb = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+                    for p in &f.pads {
+                        let pb = pad_shape(p).bbox();
+                        bb = (bb.0.min(pb.0), bb.1.min(pb.1), bb.2.max(pb.2), bb.3.max(pb.3));
+                    }
+                    boxes.push(bb);
+                }
+            }
+            if !boxes.is_empty() {
+                self.courtyard_h2h.push((boxes, require_both, mm));
+            }
+        }
+    }
+
+    #[inline]
+    fn circle_intersects_bb(p: P, r: f64, bb: (f64, f64, f64, f64)) -> bool {
+        let cx = p.0.clamp(bb.0, bb.2);
+        let cy = p.1.clamp(bb.1, bb.3);
+        let dx = p.0 - cx;
+        let dy = p.1 - cy;
+        dx * dx + dy * dy <= r * r + 1e-12
+    }
+
+    pub(crate) fn hole_to_hole_at(&self, p: P, r: f64, base_h2h: f64) -> f64 {
+        let mut h = base_h2h;
+        for (boxes, _require_both, mm) in &self.courtyard_h2h {
+            if boxes.iter().any(|&bb| Self::circle_intersects_bb(p, r, bb)) {
+                h = h.min(*mm);
+            }
+        }
+        h
+    }
+
+    pub(crate) fn hole_to_hole_pair(&self, p: P, rp: f64, q: P, rq: f64, base_h2h: f64) -> f64 {
+        let mut h = base_h2h;
+        for (boxes, require_both, mm) in &self.courtyard_h2h {
+            let hp = boxes.iter().any(|&bb| Self::circle_intersects_bb(p, rp, bb));
+            let hq = boxes.iter().any(|&bb| Self::circle_intersects_bb(q, rq, bb));
+            if (*require_both && hp && hq) || (!*require_both && (hp || hq)) {
+                h = h.min(*mm);
+            }
+        }
+        h
+    }
+
+    pub(crate) fn snapshot(&self) -> SceneSnap {
         SceneSnap { tracks: self.tracks.clone(), vias: self.vias.clone() }
     }
 
-    fn restore(&mut self, snap: SceneSnap) {
+    pub(crate) fn restore(&mut self, snap: SceneSnap) {
         self.tracks = snap.tracks;
         self.vias = snap.vias;
     }
 
-    fn is_track_movable(&self, id: usize, unlock: bool) -> bool {
+    pub(crate) fn is_track_movable(&self, id: usize, unlock: bool) -> bool {
         let t = &self.tracks[id];
         t.alive && !t.critical && (!t.locked || unlock)
     }
 
-    fn is_via_movable(&self, id: usize, unlock: bool) -> bool {
+    pub(crate) fn is_via_movable(&self, id: usize, unlock: bool) -> bool {
         let v = &self.vias[id];
         v.alive && !v.critical && !v.in_pad && (!v.locked || unlock)
     }
 
     /// Default track width for routing `net`: project width, else existing track width on `net`, else 0.15 mm
     /// clamped to the net's narrowest pad (at least 0.10 mm).
-    fn default_width(&self, net: &str, net_widths: &BTreeMap<String, f64>, override_w: Option<f64>) -> f64 {
+    pub(crate) fn default_width(&self, net: &str, net_widths: &BTreeMap<String, f64>, override_w: Option<f64>) -> f64 {
         if let Some(w) = override_w {
             return w;
         }
@@ -477,7 +548,7 @@ impl<'a> Scene<'a> {
     }
 
     /// Connected copper islands of `net` across pads, alive tracks, alive vias, arcs, and zones.
-    fn islands(&self, net: &str) -> Vec<Island> {
+    pub(crate) fn islands(&self, net: &str) -> Vec<Island> {
         let pad_ids: Vec<usize> = self.pads.iter().enumerate().filter(|(_, p)| p.net == net && !p.is_npth).map(|(i, _)| i).collect();
         let trk_ids: Vec<usize> = self.tracks.iter().enumerate().filter(|(_, t)| t.alive && t.net == net).map(|(i, _)| i).collect();
         let via_ids: Vec<usize> = self.vias.iter().enumerate().filter(|(_, v)| v.alive && v.net == net).map(|(i, _)| i).collect();
@@ -533,20 +604,20 @@ impl<'a> Scene<'a> {
                 let fp = &self.pads[pi];
                 if fp.layers.contains(&t.layer) {
                     let bp = &self.b.footprints[fp.fp].pads[fp.pad];
-                    if in_pad(bp, t.a) || in_pad(bp, t.b) || fp.shape.to_seg(t.a, t.b) <= t.width / 2.0 + JOIN_MM {
+                    if in_pad(bp, t.a) || in_pad(bp, t.b) || fp.shape.to_seg(t.a, t.b) <= t.width / 2.0 + 1e-4 {
                         unite(&mut parent, node_t, pi_i);
                     }
                 }
             }
             for (tj_i, &tj) in trk_ids.iter().enumerate().skip(ti_i + 1) {
                 let o = &self.tracks[tj];
-                if o.layer == t.layer && seg_seg(t.a, t.b, o.a, o.b) <= (t.width + o.width) / 2.0 + JOIN_MM {
+                if o.layer == t.layer && seg_seg(t.a, t.b, o.a, o.b) <= (t.width + o.width) / 2.0 + 1e-4 {
                     unite(&mut parent, node_t, np + tj_i);
                 }
             }
             for (vi_i, &vi) in via_ids.iter().enumerate() {
                 let v = &self.vias[vi];
-                if v.lo <= t.layer && t.layer <= v.hi && point_seg_dist((v.x, v.y), t.a, t.b) <= v.size / 2.0 + t.width / 2.0 + JOIN_MM {
+                if v.lo <= t.layer && t.layer <= v.hi && point_seg_dist((v.x, v.y), t.a, t.b) <= v.size / 2.0 + t.width / 2.0 + 1e-4 {
                     unite(&mut parent, node_t, np + nt + vi_i);
                 }
             }
@@ -564,14 +635,14 @@ impl<'a> Scene<'a> {
                 let fp = &self.pads[pi];
                 if fp.layers.iter().any(|&l| v.lo <= l && l <= v.hi) {
                     let bp = &self.b.footprints[fp.fp].pads[fp.pad];
-                    if in_pad(bp, (v.x, v.y)) || fp.shape.to_point((v.x, v.y)) <= v.size / 2.0 + JOIN_MM {
+                    if in_pad(bp, (v.x, v.y)) || fp.shape.to_point((v.x, v.y)) <= v.size / 2.0 + 1e-4 {
                         unite(&mut parent, node_v, pi_i);
                     }
                 }
             }
             for (vj_i, &vj) in via_ids.iter().enumerate().skip(vi_i + 1) {
                 let o = &self.vias[vj];
-                if v.lo <= o.hi && o.lo <= v.hi && dist((v.x, v.y), (o.x, o.y)) <= (v.size + o.size) / 2.0 + JOIN_MM {
+                if v.lo <= o.hi && o.lo <= v.hi && dist((v.x, v.y), (o.x, o.y)) <= (v.size + o.size) / 2.0 + 1e-4 {
                     unite(&mut parent, node_v, np + nt + vj_i);
                 }
             }
@@ -598,7 +669,7 @@ impl<'a> Scene<'a> {
             }
             for (pj_i, &pj) in pad_ids.iter().enumerate().skip(pi_i + 1) {
                 let op = &self.pads[pj];
-                if fp.layers.iter().any(|l| op.layers.contains(l)) && bb_overlap(fp.bbox, op.bbox) && fp.shape.to_point((op.x, op.y)) <= JOIN_MM {
+                if fp.layers.iter().any(|l| op.layers.contains(l)) && bb_overlap(fp.bbox, op.bbox) && fp.shape.to_point((op.x, op.y)) <= 1e-4 {
                     unite(&mut parent, pi_i, pj_i);
                 }
             }
@@ -609,25 +680,25 @@ impl<'a> Scene<'a> {
             let node_a = np + nt + nv + ai_i;
             for (pi_i, &pi) in pad_ids.iter().enumerate() {
                 let fp = &self.pads[pi];
-                if fp.layers.contains(&a.layer) && fp.shape.to_seg(a.a, a.b) <= a.width / 2.0 + JOIN_MM {
+                if fp.layers.contains(&a.layer) && fp.shape.to_seg(a.a, a.b) <= a.width / 2.0 + 1e-4 {
                     unite(&mut parent, node_a, pi_i);
                 }
             }
             for (ti_i, &ti) in trk_ids.iter().enumerate() {
                 let t = &self.tracks[ti];
-                if t.layer == a.layer && seg_seg(a.a, a.b, t.a, t.b) <= (a.width + t.width) / 2.0 + JOIN_MM {
+                if t.layer == a.layer && seg_seg(a.a, a.b, t.a, t.b) <= (a.width + t.width) / 2.0 + 1e-4 {
                     unite(&mut parent, node_a, np + ti_i);
                 }
             }
             for (vi_i, &vi) in via_ids.iter().enumerate() {
                 let v = &self.vias[vi];
-                if v.lo <= a.layer && a.layer <= v.hi && point_seg_dist((v.x, v.y), a.a, a.b) <= v.size / 2.0 + a.width / 2.0 + JOIN_MM {
+                if v.lo <= a.layer && a.layer <= v.hi && point_seg_dist((v.x, v.y), a.a, a.b) <= v.size / 2.0 + a.width / 2.0 + 1e-4 {
                     unite(&mut parent, node_a, np + nt + vi_i);
                 }
             }
             for (aj_i, &aj) in arc_ids.iter().enumerate().skip(ai_i + 1) {
                 let o = &self.arcs[aj];
-                if o.layer == a.layer && seg_seg(a.a, a.b, o.a, o.b) <= (a.width + o.width) / 2.0 + JOIN_MM {
+                if o.layer == a.layer && seg_seg(a.a, a.b, o.a, o.b) <= (a.width + o.width) / 2.0 + 1e-4 {
                     unite(&mut parent, node_a, np + nt + nv + aj_i);
                 }
             }
@@ -675,7 +746,7 @@ impl<'a> Scene<'a> {
     }
 
     /// Closest pair of islands `(i, j, anchor_i, anchor_j, gap_mm)`.
-    fn closest_island_pair(islands: &[Island]) -> Option<(usize, usize, P, P, f64)> {
+    pub(crate) fn closest_island_pair(islands: &[Island]) -> Option<(usize, usize, P, P, f64)> {
         let mut best: Option<(usize, usize, P, P, f64)> = None;
         for i in 0..islands.len() {
             for j in (i + 1)..islands.len() {
@@ -694,7 +765,7 @@ impl<'a> Scene<'a> {
 
     /// All collisions of a track segment `(a, b)` of half-width `hw` on `layer` against everything not in `skip_nets`.
     #[allow(clippy::too_many_arguments)]
-    fn track_hits(&self, a: P, b: P, hw: f64, layer: usize, skip_nets: &[&str], clr: f64, edge_clr: f64, ignore_tracks: &[usize]) -> Vec<Hit> {
+    pub(crate) fn track_hits(&self, a: P, b: P, hw: f64, layer: usize, skip_nets: &[&str], clr: f64, edge_clr: f64, ignore_tracks: &[usize]) -> Vec<Hit> {
         let mut hits = vec![];
         let reach = hw + clr;
         let qbb = seg_bb(a, b, reach);
@@ -750,7 +821,7 @@ impl<'a> Scene<'a> {
 
     /// All collisions of a via at `p` spanning `lo..=hi` against copper of other nets, holes (all nets), keepouts, and edge.
     #[allow(clippy::too_many_arguments)]
-    fn via_hits(&self, p: P, size: f64, drill: f64, lo: usize, hi: usize, skip_nets: &[&str], clr: f64, edge_clr: f64, h2h: f64, ignore_via: Option<usize>) -> Vec<Hit> {
+    pub(crate) fn via_hits(&self, p: P, size: f64, drill: f64, lo: usize, hi: usize, skip_nets: &[&str], clr: f64, edge_clr: f64, h2h: f64, ignore_via: Option<usize>) -> Vec<Hit> {
         let mut hits = vec![];
         let vr = size / 2.0;
         let hr = drill / 2.0;
@@ -766,9 +837,10 @@ impl<'a> Scene<'a> {
                 hits.push(Hit::Keepout { at: p, layer: lo });
             }
         }
-        // Hole-to-hole against all drilled pads (including same net, as KiCad DRC enforces min_hole_to_hole everywhere).
+        // Hole-to-hole against all drilled pads (honouring any conditional .kicad_dru courtyard waiver).
         for &(hp, hrad, ref hnet) in &self.pad_holes {
-            if dist(p, hp) - hr - hrad < h2h - 1e-9 {
+            let eff_h2h = self.hole_to_hole_pair(p, vr, hp, hrad, h2h);
+            if dist(p, hp) - hr - hrad < eff_h2h - 1e-9 {
                 hits.push(Hit::Hole { net: hnet.clone(), at: hp });
             }
         }
@@ -810,7 +882,8 @@ impl<'a> Scene<'a> {
             if !v.alive || Some(id) == ignore_via {
                 continue;
             }
-            let hole_clash = dist(p, (v.x, v.y)) - hr - v.drill / 2.0 < h2h - 1e-9;
+            let eff_h2h = self.hole_to_hole_pair(p, vr, (v.x, v.y), v.size / 2.0, h2h);
+            let hole_clash = dist(p, (v.x, v.y)) - hr - v.drill / 2.0 < eff_h2h - 1e-9;
             let cu_clash = !skip_nets.contains(&v.net.as_str()) && v.lo <= hi && lo <= v.hi && dist(p, (v.x, v.y)) - vr - v.size / 2.0 < clr - 1e-9;
             if (hole_clash || cu_clash) && seen_vias.insert(id) {
                 if hole_clash && skip_nets.contains(&v.net.as_str()) {
@@ -824,7 +897,7 @@ impl<'a> Scene<'a> {
     }
 
     /// Check that a track segment of `net` keeps `self_clr` from unrelated own-net copper (away from its ends).
-    fn self_clear_track(&self, net: &str, a: P, b: P, hw: f64, layer: usize, join_pts: &[P], ignore_tracks: &[usize], self_clr: f64) -> bool {
+    pub(crate) fn self_clear_track(&self, net: &str, a: P, b: P, hw: f64, layer: usize, join_pts: &[P], ignore_tracks: &[usize], self_clr: f64) -> bool {
         let near_join = |q: P| join_pts.iter().any(|&j| dist(q, j) <= 0.08 + hw);
         for (id, t) in self.tracks.iter().enumerate() {
             if !t.alive || t.net != net || t.layer != layer || ignore_tracks.contains(&id) {
@@ -840,7 +913,7 @@ impl<'a> Scene<'a> {
         true
     }
 
-    fn hit_to_blocker(&self, h: &Hit) -> Blocker {
+    pub(crate) fn hit_to_blocker(&self, h: &Hit) -> Blocker {
         match h {
             Hit::Track(id) => {
                 let t = &self.tracks[*id];
@@ -1133,12 +1206,11 @@ impl PathGrid {
         let mut trk = vec![vec![CELL_FREE; ncell]; layers.len()];
         let mut via = vec![CELL_FREE; ncell];
 
-        let grid_margin = (pitch * 0.35).min(0.025);
+        let grid_margin = (pitch * 0.25).min(0.012);
         let vr = rules.via_mm / 2.0;
         let hr = rules.drill_mm / 2.0;
         let trk_r = hw + rules.clearance_mm + grid_margin;
         let via_r = vr + rules.clearance_mm + grid_margin;
-        let h2h_r = hr + rules.hole_to_hole_mm + grid_margin;
         let x0 = bbox.0;
         let y0 = bbox.1;
         let span = |lo: f64, hi: f64, origin: f64, max: usize| -> (usize, usize) {
@@ -1201,7 +1273,8 @@ impl PathGrid {
         }
         // Paint fixed pad drill holes (all nets)
         for &(hp, hrad, _) in &sc.pad_holes {
-            let r = hrad + h2h_r;
+            let eff_h2h = sc.hole_to_hole_at(hp, hrad, rules.hole_to_hole_mm);
+            let r = hrad + hr + eff_h2h + grid_margin;
             let (ix0, ix1) = span(hp.0 - r, hp.0 + r, x0, nx - 1);
             let (iy0, iy1) = span(hp.1 - r, hp.1 + r, y0, ny - 1);
             for j in iy0..=iy1 {
@@ -1287,9 +1360,11 @@ impl PathGrid {
             } else {
                 CELL_FIXED
             };
+            let eff_h2h = sc.hole_to_hole_at((v.x, v.y), v.size / 2.0, rules.hole_to_hole_mm);
+            let local_h2h_r = hr + eff_h2h + grid_margin;
             let r_t = v.size / 2.0 + trk_r;
-            let r_v = (v.size / 2.0 + via_r).max(v.drill / 2.0 + h2h_r);
-            let r = if same_net { v.drill / 2.0 + h2h_r } else { r_t.max(r_v) };
+            let r_v = (v.size / 2.0 + via_r).max(v.drill / 2.0 + local_h2h_r);
+            let r = if same_net { v.drill / 2.0 + local_h2h_r } else { r_t.max(r_v) };
             let (ix0, ix1) = span(v.x - r, v.x + r, x0, nx - 1);
             let (iy0, iy1) = span(v.y - r, v.y + r, y0, ny - 1);
             for j in iy0..=iy1 {
@@ -1304,7 +1379,7 @@ impl PathGrid {
                             }
                         }
                     }
-                    let via_thresh = if same_net { v.drill / 2.0 + h2h_r } else { r_v };
+                    let via_thresh = if same_net { v.drill / 2.0 + local_h2h_r } else { r_v };
                     if d < via_thresh {
                         let v_val = if same_net { CELL_FIXED } else { val };
                         mark(&mut via, j * nx + i, v_val);
@@ -1606,7 +1681,7 @@ impl PathGrid {
     }
 }
 
-fn simplify_poly(pts: &[P]) -> Vec<P> {
+pub(crate) fn simplify_poly(pts: &[P]) -> Vec<P> {
     if pts.len() <= 2 {
         return pts.to_vec();
     }
@@ -1664,9 +1739,32 @@ fn parse_dru_len(tok: &str) -> Option<f64> {
     (v.is_finite() && v >= 0.0).then_some(v * scale)
 }
 
-/// Strip `#` line comments (outside double quotes) from a `.kicad_dru` file and parse the strictest
-/// `(constraint hole_to_hole (min ...))` minimum via `sexpr::parse`.
+/// Parse the strictest unconditional `(constraint hole_to_hole (min ...))` minimum from a `.kicad_dru` file.
+/// Rules carrying a `(condition ...)` are skipped here; positive courtyard waivers are parsed separately.
 fn parse_dru_hole_to_hole(dru: &str) -> Option<f64> {
+    let root = parse_dru_root(dru)?;
+    let mut max_mm: Option<f64> = None;
+    for rule in root.find_all("rule") {
+        if rule.find("condition").is_some() {
+            continue;
+        }
+        for con in rule.find_all("constraint") {
+            if con.arg(1) != Some("hole_to_hole") {
+                continue;
+            }
+            if let Some(mn) = con.find("min")
+                && let Some(tok) = mn.arg(1)
+                && let Some(mm) = parse_dru_len(tok)
+            {
+                max_mm = Some(max_mm.map_or(mm, |cur| cur.max(mm)));
+            }
+        }
+    }
+    max_mm
+}
+
+/// Strip `#` line comments outside double quotes from `.kicad_dru` and parse as an s-expression root.
+fn parse_dru_root(dru: &str) -> Option<crate::sexpr::Node> {
     let mut cleaned = String::with_capacity(dru.len() + 2);
     cleaned.push('(');
     for line in dru.lines() {
@@ -1694,9 +1792,70 @@ fn parse_dru_hole_to_hole(dru: &str) -> Option<f64> {
         cleaned.push('\n');
     }
     cleaned.push(')');
-    let root = crate::sexpr::parse(&cleaned).ok()?;
-    let mut max_mm: Option<f64> = None;
+    crate::sexpr::parse(&cleaned).ok()
+}
+
+/// Extract pure positive courtyard-conditional `(constraint hole_to_hole (min ...))` waivers from
+/// `.kicad_dru` (returning `(refs, require_both, min_mm)`). Conditions with negation (`!`) or
+/// unrecognized predicates are rejected so waivers are never over-applied.
+fn parse_dru_courtyard_waivers(dru: &str) -> Vec<(Vec<String>, bool, f64)> {
+    let Some(root) = parse_dru_root(dru) else {
+        return vec![];
+    };
+    let mut out = vec![];
     for rule in root.find_all("rule") {
+        let Some(cond_node) = rule.find("condition") else {
+            continue;
+        };
+        let Some(cond) = cond_node.arg(1) else {
+            continue;
+        };
+        let trimmed = cond.trim();
+        // Reject any negation anywhere in the condition.
+        if trimmed.contains('!') {
+            continue;
+        }
+        let has_and = trimmed.contains("&&");
+        let has_or = trimmed.contains("||");
+        // Reject mixed && / || expressions where precedence cannot be reduced to a single flag.
+        if has_and && has_or {
+            continue;
+        }
+        let mut refs: Vec<String> = vec![];
+        let mut residual = String::new();
+        let mut rest = trimmed;
+        while !rest.is_empty() {
+            let next_a = rest.find("A.intersectsCourtyard(");
+            let next_b = rest.find("B.intersectsCourtyard(");
+            let next = match (next_a, next_b) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            };
+            let Some(pos) = next else {
+                residual.push_str(rest);
+                break;
+            };
+            residual.push_str(&rest[..pos]);
+            let after_call = &rest[pos + "A.intersectsCourtyard(".len()..];
+            let Some(end) = after_call.find(')') else {
+                residual.push_str(&rest[pos..]);
+                break;
+            };
+            let inner = after_call[..end].trim().trim_matches(|c| c == '\'' || c == '"');
+            if !inner.is_empty() && !refs.iter().any(|r| r == inner) {
+                refs.push(inner.to_string());
+            }
+            rest = &after_call[end + 1..];
+        }
+        if refs.is_empty() {
+            continue;
+        }
+        // Reject if any unrecognized predicate remains once operators, parentheses and spaces are stripped.
+        let leftover = residual.replace("&&", "").replace("||", "");
+        if leftover.chars().any(|c| !c.is_whitespace() && c != '(' && c != ')') {
+            continue;
+        }
+        let require_both = has_and && !has_or;
         for con in rule.find_all("constraint") {
             if con.arg(1) != Some("hole_to_hole") {
                 continue;
@@ -1705,11 +1864,11 @@ fn parse_dru_hole_to_hole(dru: &str) -> Option<f64> {
                 && let Some(tok) = mn.arg(1)
                 && let Some(mm) = parse_dru_len(tok)
             {
-                max_mm = Some(max_mm.map_or(mm, |cur| cur.max(mm)));
+                out.push((refs.clone(), require_both, mm));
             }
         }
     }
-    max_mm
+    out
 }
 
 fn validate_numeric_opts(width_mm: Option<f64>, clearance_mm: Option<f64>, via_mm: Option<f64>, drill_mm: Option<f64>, max_shove_mm: f64, rules: &Rules) -> Result<()> {
@@ -1851,13 +2010,16 @@ pub fn bottleneck(board_path: &str, opts: &BottleneckOpts) -> Result<BottleneckR
     let b = Board::load(board_path)?;
     let rules = effective_rules(Path::new(board_path), opts.clearance_mm, opts.via_mm, opts.drill_mm);
     validate_numeric_opts(opts.width_mm, opts.clearance_mm, opts.via_mm, opts.drill_mm, opts.max_shove_mm, &rules)?;
-    bottleneck_board(&b, rules, opts)
+    bottleneck_board(&b, Some(Path::new(board_path)), rules, opts)
 }
 
-fn bottleneck_board(b: &Board, rules: Rules, opts: &BottleneckOpts) -> Result<BottleneckReport> {
+fn bottleneck_board(b: &Board, board_path: Option<&Path>, rules: Rules, opts: &BottleneckOpts) -> Result<BottleneckReport> {
     let st = length::stack(b);
     let layers = resolve_layers(&st, opts.layers)?;
-    let sc = Scene::build(b, &st, opts.critical_nets);
+    let mut sc = Scene::build(b, &st, opts.critical_nets);
+    if let Some(p) = board_path {
+        sc.attach_dru_courtyards(p);
+    }
 
     for net in opts.nets {
         if !b.nets.contains(net) {
@@ -2224,7 +2386,7 @@ impl Aggressor {
 }
 
 #[derive(Default, Clone)]
-struct ShoveStats {
+pub(crate) struct ShoveStats {
     by_net: BTreeMap<String, ShoveNetStat>,
 }
 
@@ -2237,21 +2399,25 @@ struct ShoveNetStat {
 }
 
 impl ShoveStats {
-    fn record_track(&mut self, net: &str, disp: f64, method: &str) {
+    pub(crate) fn record_track(&mut self, net: &str, disp: f64, method: &str) {
         let e = self.by_net.entry(net.to_string()).or_default();
         e.tracks_moved += 1;
         e.max_disp = e.max_disp.max(disp);
         e.methods.insert(method.to_string());
     }
 
-    fn record_via(&mut self, net: &str, disp: f64) {
+    pub(crate) fn record_via(&mut self, net: &str, disp: f64) {
+        self.record_via_with_method(net, disp, "via-shove");
+    }
+
+    pub(crate) fn record_via_with_method(&mut self, net: &str, disp: f64, method: &str) {
         let e = self.by_net.entry(net.to_string()).or_default();
         e.vias_moved += 1;
         e.max_disp = e.max_disp.max(disp);
-        e.methods.insert("via-shove".to_string());
+        e.methods.insert(method.to_string());
     }
 
-    fn to_report(&self) -> Vec<ShovedNet> {
+    pub(crate) fn to_report(&self) -> Vec<ShovedNet> {
         self.by_net
             .iter()
             .map(|(net, s)| ShovedNet {
@@ -2265,18 +2431,18 @@ impl ShoveStats {
     }
 }
 
-struct Shover<'a> {
-    sc: Scene<'a>,
-    rules: Rules,
-    layers: Vec<usize>,
-    max_shove_mm: f64,
-    max_shoved_nets: usize,
-    unlock: bool,
-    stats: ShoveStats,
+pub(crate) struct Shover<'a> {
+    pub(crate) sc: Scene<'a>,
+    pub(crate) rules: Rules,
+    pub(crate) layers: Vec<usize>,
+    pub(crate) max_shove_mm: f64,
+    pub(crate) max_shoved_nets: usize,
+    pub(crate) unlock: bool,
+    pub(crate) stats: ShoveStats,
 }
 
 impl<'a> Shover<'a> {
-    fn self_clr(&self) -> f64 {
+    pub(crate) fn self_clr(&self) -> f64 {
         SELF_CLEAR_DEFAULT.min(self.rules.board_clearance_mm * 0.85)
     }
 
@@ -3655,7 +3821,7 @@ impl<'a> Shover<'a> {
     }
 
     /// Emit minimal byte-preserving `pcb edit` operations for all changes made in `self.sc`.
-    fn emit_ops(&self) -> Vec<Op> {
+    pub(crate) fn emit_ops(&self) -> Vec<Op> {
         let mut ops = vec![];
         // 1. Delete removed original tracks.
         for t in self.sc.tracks.iter().filter(|t| t.orig_idx.is_some() && !t.alive) {
@@ -3875,8 +4041,10 @@ pub fn run(board_path: &str, opts: &ShoveOpts, ops_out: Option<&str>, out: &str,
     let rules = effective_rules(Path::new(board_path), opts.clearance_mm, opts.via_mm, opts.drill_mm);
     validate_numeric_opts(opts.width_mm, opts.clearance_mm, opts.via_mm, opts.drill_mm, opts.max_shove_mm, &rules)?;
 
+    let mut sc = Scene::build(&b, &st, opts.critical_nets);
+    sc.attach_dru_courtyards(Path::new(board_path));
     let mut shover = Shover {
-        sc: Scene::build(&b, &st, opts.critical_nets),
+        sc,
         rules: rules.clone(),
         layers,
         max_shove_mm: opts.max_shove_mm,
@@ -3909,6 +4077,7 @@ pub fn run(board_path: &str, opts: &ShoveOpts, ops_out: Option<&str>, out: &str,
                 let zone_nets: BTreeSet<&str> = b.zones.iter().filter(|z| !z.forbids_tracks && !z.net.is_empty()).map(|z| z.net.as_str()).collect();
                 let bn = bottleneck_board(
                     &b,
+                    Some(Path::new(board_path)),
                     rules.clone(),
                     &BottleneckOpts {
                         nets: &[],
@@ -3931,6 +4100,13 @@ pub fn run(board_path: &str, opts: &ShoveOpts, ops_out: Option<&str>, out: &str,
             } else {
                 nets.clone()
             };
+            // Cap automatic Pass 2 local domino cascades at PASS2_MAX_NETS when Pass 3 is available
+            // so dense multi-net tangles hand off promptly to PathFinder, while keeping the full
+            // `--max-shoved-nets` budget for `--waypoints`, interactive modes, and Pass 3 itself.
+            let full_max_nets = shover.max_shoved_nets;
+            if waypoints.is_empty() {
+                shover.max_shoved_nets = full_max_nets.min(PASS2_MAX_NETS);
+            }
             for net in target_nets {
                 let w = shover.sc.default_width(&net, opts.net_widths, opts.width_mm);
                 let res = shover.route_net(&net, w, waypoints);
@@ -3938,6 +4114,11 @@ pub fn run(board_path: &str, opts: &ShoveOpts, ops_out: Option<&str>, out: &str,
                     blocked.push(net.clone());
                 }
                 routed.push(res);
+            }
+            shover.max_shoved_nets = full_max_nets;
+            // Pass 3: deterministic PathFinder negotiated-congestion rip-up-and-reroute for any remaining blocked nets.
+            if !blocked.is_empty() && waypoints.is_empty() {
+                crate::pathfinder::negotiate_blocked(&mut shover, &mut routed, &mut blocked, opts.net_widths, opts.width_mm);
             }
         }
         ShoveMode::DragTrack { target, to } => {
@@ -4253,5 +4434,52 @@ mod tests {
         assert!(validate_numeric_opts(None, None, None, None, -1.0, &r).is_err());
         let bad_via = Rules { via_mm: 0.2, drill_mm: 0.3, ..r };
         assert!(validate_numeric_opts(None, None, Some(0.2), Some(0.3), 2.0, &bad_via).is_err());
+    }
+
+    #[test]
+    fn courtyard_dru_waiver_relaxes_hole_to_hole_inside_footprint() {
+        let extra = r#"  (footprint "t:bga" (layer "F.Cu") (at 10 10)
+    (property "Reference" "U1" (at 0 0))
+    (fp_rect (start -2 -2) (end 2 2) (layer "F.CrtYd"))
+    (pad "1" smd circle (at 0 0) (size 0.4 0.4) (layers "F.Cu") (net "A"))
+  )
+  (footprint "t:bga" (layer "F.Cu") (at 22 10)
+    (property "Reference" "U2" (at 0 0))
+    (fp_rect (start -2 -2) (end 2 2) (layer "F.CrtYd"))
+    (pad "1" smd circle (at 0 0) (size 0.4 0.4) (layers "F.Cu") (net "A"))
+  )"#;
+        let b = test_board(extra);
+        let st = length::stack(&b);
+        let crit = BTreeSet::new();
+        let mut sc = Scene::build(&b, &st, &crit);
+        let dru = r#"(version 1)
+(rule "hole_to_hole_guideline"
+  (constraint hole_to_hole (min 0.50mm)))
+(rule "hv_only"
+  (condition "A.NetClass == 'HV'")
+  (constraint hole_to_hole (min 1.50mm)))
+(rule "negated_skip"
+  (condition "(!A.intersectsCourtyard('U1') && !B.intersectsCourtyard('U1'))")
+  (constraint hole_to_hole (min 0.15mm)))
+(rule "extra_pred_skip"
+  (condition "A.intersectsCourtyard('U1') && A.NetClass == 'BGA'")
+  (constraint hole_to_hole (min 0.10mm)))
+(rule "hole_to_hole_bga_waiver"
+  (condition "A.intersectsCourtyard('U1') || B.intersectsCourtyard('U1')")
+  (constraint hole_to_hole (min 0.25mm)))
+(rule "both_inside_u2"
+  (condition "A.intersectsCourtyard('U2') && B.intersectsCourtyard('U2')")
+  (constraint hole_to_hole (min 0.30mm)))
+"#;
+        // Unconditional minimum ignores conditional rules (1.50 mm HV rule must not leak globally).
+        assert_eq!(parse_dru_hole_to_hole(dru), Some(0.50));
+        sc.attach_dru_courtyards_str(dru);
+        // Inside U1 (8..12, 8..12) gets 0.25 mm via || waiver; 0.14 mm outside U1 with 0.10 mm via radius stays 0.50 mm.
+        assert!((sc.hole_to_hole_at((10.0, 10.0), 0.10, 0.50) - 0.25).abs() < 1e-9);
+        assert!((sc.hole_to_hole_at((12.14, 10.0), 0.10, 0.50) - 0.50).abs() < 1e-9);
+        assert!((sc.hole_to_hole_pair((10.0, 10.0), 0.10, (14.0, 10.0), 0.10, 0.50) - 0.25).abs() < 1e-9);
+        // U2 uses &&: both holes inside U2 (20..24) get 0.30 mm, one inside and one outside stays 0.50 mm.
+        assert!((sc.hole_to_hole_pair((21.0, 10.0), 0.10, (23.0, 10.0), 0.10, 0.50) - 0.30).abs() < 1e-9);
+        assert!((sc.hole_to_hole_pair((21.0, 10.0), 0.10, (26.0, 10.0), 0.10, 0.50) - 0.50).abs() < 1e-9);
     }
 }

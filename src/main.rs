@@ -32,6 +32,7 @@ mod import_tscircuit;
 mod render;
 mod route;
 mod scaffold;
+mod pathfinder;
 mod sexpr;
 mod shove;
 mod stamp;
