@@ -405,5 +405,140 @@ want("shove drag-via refuses via-in-pad", d_vip["outcome"] == "refused" and d_vi
 d_trk_xy = run("shove", b_dom, "--drag-track", "B,F.Cu,6,9,24,9", "--to", "15,9.65", "--layers", "F.Cu", "--dry-run")
 want("shove drag-track accepts coordinate selector", d_trk_xy["outcome"] == "done" and len(d_trk_xy["data"]["ops"]) >= 6, d_trk_xy)
 
+# 10. 0.16.1 Pass 3 PathFinder negotiated congestion + determinism (clean non-shorted fixture)
+# Locked horizontal fences KF1/KF2 (F.Cu) and KB1/KB2 (B.Cu) box in corridor y = 5..15 extending
+# close enough to the board edges that no route can detour outside. Inside the corridor, unlocked
+# vertical bundles B, D, F (F.Cu) and C, E, G (B.Cu) sit at x = 14.5, 15.3, 16.1 (0.80 mm pitch,
+# keeping 0.40 mm clearance from the fences and 0 baseline shorts). No 0.60 mm via fits between the
+# tracks on either layer, so Pass 1 and Pass 2 cannot clear the double-sided crossing; PathFinder
+# negotiates and routes A cleanly across F.Cu/B.Cu with 0 DRC regressions and identical ops on replay.
+b_pf = os.path.join(work, "pf_knot.kicad_pcb")
+b_pf_out = os.path.join(work, "pf_knot_out.kicad_pcb")
+write_board(b_pf, ["A", "B", "C", "D", "E", "F", "G", "KF1", "KF2", "KB1", "KB2"], [
+    pad_fp("A1", 4, 10, "A", "F.Cu", w=0.6, h=0.6),
+    pad_fp("A2", 28, 10, "A", "F.Cu", w=0.6, h=0.6),
+    pad_fp("B1", 14.5, 5.85, "B", "F.Cu", w=0.4, h=0.5),
+    pad_fp("B2", 14.5, 14.15, "B", "F.Cu", w=0.4, h=0.5),
+    pad_fp("D1", 15.3, 5.85, "D", "F.Cu", w=0.4, h=0.5),
+    pad_fp("D2", 15.3, 14.15, "D", "F.Cu", w=0.4, h=0.5),
+    pad_fp("F1", 16.1, 5.85, "F", "F.Cu", w=0.4, h=0.5),
+    pad_fp("F2", 16.1, 14.15, "F", "F.Cu", w=0.4, h=0.5),
+    pad_fp("C1", 14.5, 5.85, "C", "B.Cu", w=0.4, h=0.5),
+    pad_fp("C2", 14.5, 14.15, "C", "B.Cu", w=0.4, h=0.5),
+    pad_fp("E1", 15.3, 5.85, "E", "B.Cu", w=0.4, h=0.5),
+    pad_fp("E2", 15.3, 14.15, "E", "B.Cu", w=0.4, h=0.5),
+    pad_fp("G1", 16.1, 5.85, "G", "B.Cu", w=0.4, h=0.5),
+    pad_fp("G2", 16.1, 14.15, "G", "B.Cu", w=0.4, h=0.5),
+    pad_fp("KF1a", 0.8, 5.0, "KF1", "F.Cu", w=0.6, h=0.6),
+    pad_fp("KF1b", 31.2, 5.0, "KF1", "F.Cu", w=0.6, h=0.6),
+    pad_fp("KF2a", 0.8, 15.0, "KF2", "F.Cu", w=0.6, h=0.6),
+    pad_fp("KF2b", 31.2, 15.0, "KF2", "F.Cu", w=0.6, h=0.6),
+    pad_fp("KB1a", 0.8, 5.0, "KB1", "B.Cu", w=0.6, h=0.6),
+    pad_fp("KB1b", 31.2, 5.0, "KB1", "B.Cu", w=0.6, h=0.6),
+    pad_fp("KB2a", 0.8, 15.0, "KB2", "B.Cu", w=0.6, h=0.6),
+    pad_fp("KB2b", 31.2, 15.0, "KB2", "B.Cu", w=0.6, h=0.6),
+    seg("KF1", "F.Cu", 0.8, 5.0, 31.2, 5.0, 0.3, locked=True, uuid="u-pfk1"),
+    seg("KF2", "F.Cu", 0.8, 15.0, 31.2, 15.0, 0.3, locked=True, uuid="u-pfk2"),
+    seg("KB1", "B.Cu", 0.8, 5.0, 31.2, 5.0, 0.3, locked=True, uuid="u-pfk3"),
+    seg("KB2", "B.Cu", 0.8, 15.0, 31.2, 15.0, 0.3, locked=True, uuid="u-pfk4"),
+    seg("B", "F.Cu", 14.5, 5.85, 14.5, 14.15, 0.2, uuid="u-pfb"),
+    seg("D", "F.Cu", 15.3, 5.85, 15.3, 14.15, 0.2, uuid="u-pfd"),
+    seg("F", "F.Cu", 16.1, 5.85, 16.1, 14.15, 0.2, uuid="u-pff"),
+    seg("C", "B.Cu", 14.5, 5.85, 14.5, 14.15, 0.2, uuid="u-pfc"),
+    seg("E", "B.Cu", 15.3, 5.85, 15.3, 14.15, 0.2, uuid="u-pfe"),
+    seg("G", "B.Cu", 16.1, 5.85, 16.1, 14.15, 0.2, uuid="u-pfg"),
+])
+d_pf = run("shove", b_pf, "--net", "A", "--layers", "F.Cu,B.Cu", "--max-shoved-nets", "6", "--work", os.path.join(work, "w_pf"), "-o", b_pf_out)
+ops_pf1 = os.path.join(work, "pf_ops1.json")
+ops_pf2 = os.path.join(work, "pf_ops2.json")
+run("shove", b_pf, "--net", "A", "--layers", "F.Cu,B.Cu", "--max-shoved-nets", "6", "--ops-out", ops_pf1)
+run("shove", b_pf, "--net", "A", "--layers", "F.Cu,B.Cu", "--max-shoved-nets", "6", "--ops-out", ops_pf2)
+want(
+    "shove PathFinder resolves walled crossing knot deterministically with 0 DRC regressions",
+    d_pf["outcome"] == "done"
+    and d_pf["data"]["routed"][0]["connected"]
+    and any("PathFinder" in s for s in d_pf["data"]["routed"][0]["done"])
+    and any("negotiate" in s["method"] for s in d_pf["data"]["shoved_nets"])
+    and d_pf["data"]["regressions"] == []
+    and "unconnected_items A: 1 -> 0" in d_pf["data"]["fixed"]
+    and open(ops_pf1).read() == open(ops_pf2).read(),
+    d_pf,
+)
+
+# 11. 0.16.1 review 35 regressions: courtyard .kicad_dru hole_to_hole waiver through KiCad DRC,
+# exact 1e-4 mm copper contact in Scene::islands, and empty-layer-anchor safety.
+b_cy = os.path.join(work, "courtyard_h2h.kicad_pcb")
+b_cy_out = os.path.join(work, "courtyard_h2h_out.kicad_pcb")
+u1_fp = (
+    '  (footprint "Test:BGA" (layer "F.Cu") (at 16 11)\n'
+    '    (property "Reference" "U1" (at 0 0 0) (layer "F.SilkS") (hide yes) (effects (font (size 0.5 0.5) (thickness 0.1))))\n'
+    '    (property "Value" "BGA" (at 0 0 0) (layer "F.Fab") (hide yes) (effects (font (size 0.5 0.5) (thickness 0.1))))\n'
+    '    (fp_rect (start -4.0 -4.0) (end 4.0 4.0) (stroke (width 0.05) (type solid)) (fill none) (layer "F.CrtYd"))\n'
+    '    (pad "1" smd rect (at -3.0 0) (size 0.5 0.5) (layers "F.Cu") (net "A"))\n'
+    '    (pad "2" smd rect (at 3.0 0) (size 0.5 0.5) (layers "F.Cu") (net "B"))\n'
+    '  )'
+)
+write_board(b_cy, ["A", "B"], [
+    u1_fp,
+    pad_fp("A2", 10, 11, "A", "B.Cu", w=0.6, h=0.6),
+    pad_fp("B2", 22, 11, "B", "B.Cu", w=0.6, h=0.6),
+    via("A", 14.5, 11.0, size=0.4, drill=0.2, uuid="u-cva"),
+    via("B", 16.0, 11.0, size=0.4, drill=0.2, locked=True, uuid="u-cvb"),
+    seg("A", "F.Cu", 13.0, 11.0, 14.5, 11.0, 0.15, uuid="u-caf"),
+    seg("A", "B.Cu", 10.0, 11.0, 14.5, 11.0, 0.15, uuid="u-cab"),
+    seg("B", "F.Cu", 16.0, 11.0, 19.0, 11.0, 0.15, locked=True, uuid="u-cbf"),
+    seg("B", "B.Cu", 16.0, 11.0, 22.0, 11.0, 0.15, locked=True, uuid="u-cbb"),
+])
+# Without a courtyard waiver, dragging u-cva to (15.35, 11.0) has 0.25 mm copper clearance (>= 0.21)
+# but 0.45 mm hole_to_hole (< 0.50 mm in .kicad_pro), so it is rejected.
+d_cy_no = run("shove", b_cy, "--drag-via", "u-cva", "--to", "15.35,11.0", "--dry-run")
+# Add a .kicad_dru with both an unrelated conditional HV rule (must NOT become global) and a U1 courtyard waiver.
+open(os.path.splitext(b_cy)[0] + ".kicad_dru", "w").write(
+    '(version 1)\n'
+    '(rule "hv_h2h"\n'
+    '  (condition "A.NetClass == \'HV\'")\n'
+    '  (constraint hole_to_hole (min 1.5mm)))\n'
+    '(rule "u1_h2h"\n'
+    '  (condition "A.intersectsCourtyard(\'U1\') && B.intersectsCourtyard(\'U1\')")\n'
+    '  (constraint hole_to_hole (min 0.25mm)))\n'
+)
+d_cy_ok = run("shove", b_cy, "--drag-via", "u-cva", "--to", "15.35,11.0", "--work", os.path.join(work, "w_cy"), "-o", b_cy_out)
+want(
+    "courtyard .kicad_dru hole_to_hole waiver allows closer via drag and passes KiCad DRC",
+    d_cy_no["outcome"] == "rejected"
+    and d_cy_ok["outcome"] == "done"
+    and d_cy_ok["data"]["regressions"] == []
+    and len(d_cy_ok["data"]["ops"]) >= 1,
+    (d_cy_no, d_cy_ok),
+)
+
+# 0.003 mm copper air gap (< JOIN_MM = 0.005 mm) must still be reported as open by Scene::islands.
+b_gap3 = os.path.join(work, "air_gap_3um.kicad_pcb")
+write_board(b_gap3, ["A"], [
+    pad_fp("A1", 4, 10, "A", "F.Cu", w=0.8, h=0.8),
+    pad_fp("A2", 20, 10, "A", "F.Cu", w=0.8, h=0.8),
+    seg("A", "F.Cu", 4.0, 10.0, 11.897, 10.0, 0.2, uuid="u-g1"),
+    seg("A", "F.Cu", 12.100, 10.0, 20.0, 10.0, 0.2, uuid="u-g2"),
+])
+d_gap3 = run("bottleneck", b_gap3, "--net", "A", "--layers", "F.Cu")
+want(
+    "Scene::islands rejects 3 um copper air gap as open",
+    d_gap3["outcome"] == "done" and d_gap3["data"]["open_nets"] == 1 and d_gap3["data"]["nets"][0]["status"] == "open",
+    d_gap3,
+)
+
+# B.Cu-only open net routed with --layers F.Cu must reject cleanly without panicking in Pass 3.
+b_nolay = os.path.join(work, "no_layer_anchors.kicad_pcb")
+write_board(b_nolay, ["A"], [
+    pad_fp("A1", 4, 10, "A", "B.Cu", w=0.8, h=0.8),
+    pad_fp("A2", 20, 10, "A", "B.Cu", w=0.8, h=0.8),
+])
+d_nolay = run("shove", b_nolay, "--net", "A", "--layers", "F.Cu", "--dry-run")
+want(
+    "shove rejects net with no anchors on --layers cleanly without panic",
+    d_nolay["outcome"] == "rejected" and "shove-blocked" in codes(d_nolay),
+    d_nolay,
+)
+
 print(f"\n{len(fails)} failure(s)" + ("" if not fails else ": " + ", ".join(fails)))
 sys.exit(1 if fails else 0)
