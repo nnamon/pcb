@@ -38,6 +38,7 @@ mod shove;
 mod stamp;
 mod symbol;
 mod sync;
+mod tidy;
 mod zone;
 
 use anyhow::{Context, Result, bail};
@@ -460,6 +461,46 @@ enum Cmd {
         #[arg(short, long)]
         out: Option<String>,
     },
+    /// Straighten non-octilinear (off-45 degree) tracks into clean 0 / 45 / 90 degree routing via exact
+    /// doglegs and local single-layer octilinear A* detours, checked through pcb edit and KiCad DRC.
+    Tidy {
+        board: String,
+        /// Only tidy these nets (comma-separated; default: all unlocked non-critical nets)
+        #[arg(long, value_delimiter = ',')]
+        net: Vec<String>,
+        /// Copper layers to tidy (comma-separated; default: all board copper layers)
+        #[arg(long, value_delimiter = ',')]
+        layers: Vec<String>,
+        /// Minimum off-45 degree segment length to straighten, in mm
+        #[arg(long, default_value_t = 0.25)]
+        min_length: f64,
+        /// Angle tolerance around 0, 45 and 90 degrees treated as octilinear, in degrees
+        #[arg(long, default_value_t = 1.0)]
+        angle_tol: f64,
+        /// Override copper clearance in mm
+        #[arg(long)]
+        clearance: Option<f64>,
+        /// Optional pcb.toml (or folder holding it) for critical nets and drc_allow
+        #[arg(long)]
+        project: Option<String>,
+        /// Allow tidying locked non-critical tracks (critical nets are still skipped or refused)
+        #[arg(long)]
+        unlock: bool,
+        /// Disable local single-layer octilinear A* detour fallback (use analytic 45 degree doglegs only)
+        #[arg(long)]
+        no_reroute: bool,
+        /// Write the pcb edit operations JSON to this file and stop: no board is written
+        #[arg(long)]
+        ops_out: Option<String>,
+        /// Plan and check through pcb edit without running DRC or writing a board
+        #[arg(long)]
+        dry_run: bool,
+        #[arg(long, default_value = "pcb_work/tidy")]
+        work: String,
+        /// Output board (default: overwrite the input board)
+        #[arg(short, long)]
+        out: Option<String>,
+    },
     /// The project's state: version against VERSION and TAGS.tsv, gates, decisions, the board, its DRC, and
     /// anything in pcb.toml that is wrong or does not match the board. The first command to run in a session.
     Status {
@@ -655,6 +696,7 @@ fn command_name(c: &Cmd) -> &'static str {
         Cmd::Tune { .. } => "tune",
         Cmd::Bottleneck { .. } => "bottleneck",
         Cmd::Shove { .. } => "shove",
+        Cmd::Tidy { .. } => "tidy",
         Cmd::Zone { .. } => "zone",
         Cmd::CompareGerbers { .. } => "compare-gerbers",
         Cmd::Art { .. } => "art",
@@ -1200,6 +1242,35 @@ fn run(cli: Cli) -> Result<Reply> {
             max_shoved_nets,
             proj.as_deref(),
             unlock,
+            ops_out.as_deref(),
+            dry_run,
+            &work,
+            out.as_deref(),
+        ),
+        Cmd::Tidy {
+            board,
+            net,
+            layers,
+            min_length,
+            angle_tol,
+            clearance,
+            project: proj,
+            unlock,
+            no_reroute,
+            ops_out,
+            dry_run,
+            work,
+            out,
+        } => tidy_cmd(
+            &board,
+            &net,
+            &layers,
+            min_length,
+            angle_tol,
+            clearance,
+            proj.as_deref(),
+            unlock,
+            !no_reroute,
             ops_out.as_deref(),
             dry_run,
             &work,
@@ -1842,6 +1913,94 @@ fn shove_cmd(
     }
     for sn in &r.shoved_nets {
         human += &format!("\n  shoved {:<18} {} track(s), {} via(s), max {:.3} mm ({})", sn.net, sn.tracks_moved, sn.vias_moved, sn.max_displacement_mm, sn.method);
+    }
+    if let Some(ref w) = r.written {
+        if ops_out.is_some() {
+            human += &format!("\nwrote operations to {w}");
+        } else {
+            human += &format!("\nwrote {w}: DRC {} -> {}", r.drc_total_before, r.drc_total_after);
+        }
+    } else if dry_run {
+        human += "\ndry-run: no board written";
+    }
+    if !r.allowed.is_empty() {
+        human += &format!("\nallowed: {}", r.allowed.join("; "));
+    }
+    if !r.regressions.is_empty() {
+        human += &format!("\nregressions: {}", r.regressions.join("; "));
+    }
+
+    Ok(Reply {
+        outcome: if rejected { Outcome::Rejected } else { Outcome::Done },
+        error: None,
+        written: r.written.clone(),
+        warnings,
+        human,
+        data: serde_json::to_value(&r)?,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn tidy_cmd(
+    board: &str,
+    nets: &[String],
+    layers: &[String],
+    min_length: f64,
+    angle_tol: f64,
+    clearance: Option<f64>,
+    proj: Option<&str>,
+    unlock: bool,
+    reroute: bool,
+    ops_out: Option<&str>,
+    dry_run: bool,
+    work: &str,
+    out: Option<&str>,
+) -> Result<Reply> {
+    if (ops_out.is_some() || dry_run) && out.is_some() {
+        return Err(contract::refused("usage", "--out cannot be combined with --dry-run or --ops-out"));
+    }
+    if ops_out.is_some() && dry_run {
+        return Err(contract::refused("usage", "--dry-run cannot be combined with --ops-out"));
+    }
+    let (crit, _, allow) = load_shove_project(proj)?;
+    let opts = tidy::TidyOpts {
+        nets,
+        layers,
+        min_length_mm: min_length,
+        angle_tol_deg: angle_tol,
+        clearance_mm: clearance,
+        unlock,
+        reroute,
+        dry_run,
+        critical_nets: &crit,
+        drc_allow: &allow,
+    };
+    let out_path = out.unwrap_or(board);
+    let r = tidy::run(board, &opts, ops_out, out_path, std::path::Path::new(work))?;
+
+    let mut warnings = vec![];
+    for a in &r.allowed {
+        warnings.push(contract::warn("drc-allowed", a.clone()));
+    }
+    let rejected = !r.regressions.is_empty();
+
+    let mut human = format!(
+        "pcb tidy: off-45° segments {} -> {} ({:.2} -> {:.2} mm), {} chain(s) tidied, {} skipped ({} pass(es), {} edit op(s))",
+        r.before_off_45_segments,
+        r.after_off_45_segments,
+        r.before_off_45_mm,
+        r.after_off_45_mm,
+        r.chains_tidied,
+        r.chains_skipped,
+        r.passes,
+        r.ops.len(),
+    );
+    if r.locked_or_critical_skipped > 0 {
+        human += &format!("\n  protected (locked or critical): {} off-45° segment(s) untouched", r.locked_or_critical_skipped);
+    }
+    for ns in r.nets.iter().filter(|n| n.chains_tidied > 0 || n.after_off_45 > 0).take(15) {
+        let m = if ns.methods.is_empty() { String::new() } else { format!(" ({})", ns.methods.join("+")) };
+        human += &format!("\n  {:<24} {} -> {} seg ({:.2} -> {:.2} mm){m}", ns.net, ns.before_off_45, ns.after_off_45, ns.before_mm, ns.after_mm);
     }
     if let Some(ref w) = r.written {
         if ops_out.is_some() {

@@ -170,11 +170,19 @@ impl PfGrid {
         for pad in &sc.pads {
             g.paint_pad_fixed(sc, pad, trk_r, via_r, via_lo, via_hi, false, 1);
         }
-        // 2. Paint all pad drill holes into fixed_via (all nets).
-        for &(hp, hrad, _) in &sc.pad_holes {
-            let eff_h2h = sc.hole_to_hole_at(hp, hrad, base_h2h);
-            let r = hrad + hr + eff_h2h + snap_eps;
-            g.paint_disk_via_fixed(hp, r, 1);
+        // 2. Paint all pad drill holes into fixed_via and (when `hole_clearance_mm > clr`) fixed_trk.
+        // Same-net PTH drill clearances are unmasked/remasked symmetrically in `mask_own_net`.
+        let hclr = sc.hole_clearance_mm;
+        for (hp, hrad, _) in &sc.pad_holes {
+            let eff_h2h = sc.hole_to_hole_at(*hp, *hrad, base_h2h);
+            let r_h2h = hrad + hr + eff_h2h + snap_eps;
+            g.paint_disk_via_fixed(*hp, r_h2h, 1);
+            if hclr > clr {
+                g.paint_disk_trk_fixed(*hp, hrad + base_hw + hclr + snap_eps, 1);
+            }
+            if hrad + vr + hclr > hrad + hr + eff_h2h {
+                g.paint_disk_via_fixed(*hp, hrad + vr + hclr + snap_eps, 1);
+            }
         }
         // 3. Paint all fixed arcs (all nets).
         for arc in &sc.arcs {
@@ -360,6 +368,25 @@ impl PfGrid {
         }
     }
 
+    fn paint_disk_trk_fixed(&mut self, c: P, r: f64, delta: i32) {
+        let (ix0, ix1) = self.span_x(c.0 - r, c.0 + r);
+        let (iy0, iy1) = self.span_y(c.1 - r, c.1 + r);
+        let r2 = r * r;
+        let nl = self.layers.len();
+        for j in iy0..=iy1 {
+            let dy = self.y0 + j as f64 * self.pitch - c.1;
+            let row = j * self.nx;
+            for i in ix0..=ix1 {
+                let dx = self.x0 + i as f64 * self.pitch - c.0;
+                if dx * dx + dy * dy < r2 {
+                    for li in 0..nl {
+                        Self::adj(&mut self.fixed_trk, li * self.ncell + row + i, delta);
+                    }
+                }
+            }
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn paint_seg_fixed(&mut self, a: P, b: P, layer: usize, r_t: f64, r_v: f64, via_lo: usize, via_hi: usize, delta: i32) {
         let r = r_t.max(r_v);
@@ -389,9 +416,13 @@ impl PfGrid {
     fn paint_via_fixed(&mut self, sc: &Scene, v: &MVia, base_h2h: f64, delta: i32) {
         let trk_r = self.base_hw + self.clr + self.snap_eps;
         let via_r = self.vr + self.clr + self.snap_eps;
+        let hclr = sc.hole_clearance_mm;
         let eff_h2h = sc.hole_to_hole_at((v.x, v.y), v.size / 2.0, base_h2h);
-        let r_t = v.size / 2.0 + trk_r;
-        let r_v = (v.size / 2.0 + via_r).max(v.drill / 2.0 + self.hr + eff_h2h + self.snap_eps);
+        let r_t = (v.size / 2.0 + trk_r).max(v.drill / 2.0 + self.base_hw + hclr + self.snap_eps);
+        let r_v = (v.size / 2.0 + via_r)
+            .max(v.drill / 2.0 + self.hr + eff_h2h + self.snap_eps)
+            .max(v.drill / 2.0 + self.vr + hclr + self.snap_eps)
+            .max(v.size / 2.0 + self.hr + hclr + self.snap_eps);
         let r = r_t.max(r_v);
         let (ix0, ix1) = self.span_x(v.x - r, v.x + r);
         let (iy0, iy1) = self.span_y(v.y - r, v.y + r);
@@ -444,10 +475,14 @@ impl PfGrid {
 
     /// Paint or unpaint an unlocked via's soft occupancy into `occ_trk` and `occ_via`.
     fn paint_via_occ(&mut self, sc: &Scene, v: &MVia, base_h2h: f64, delta: i32) {
-        let trk_r = v.size / 2.0 + self.base_hw + self.clr + self.snap_eps;
+        let hclr = sc.hole_clearance_mm;
+        let trk_r = (v.size / 2.0 + self.base_hw + self.clr + self.snap_eps).max(v.drill / 2.0 + self.base_hw + hclr + self.snap_eps);
         let via_r = v.size / 2.0 + self.vr + self.clr + self.snap_eps;
         let eff_h2h = sc.hole_to_hole_at((v.x, v.y), v.size / 2.0, base_h2h);
-        let r_v = via_r.max(v.drill / 2.0 + self.hr + eff_h2h + self.snap_eps);
+        let r_v = via_r
+            .max(v.drill / 2.0 + self.hr + eff_h2h + self.snap_eps)
+            .max(v.drill / 2.0 + self.vr + hclr + self.snap_eps)
+            .max(v.size / 2.0 + self.hr + hclr + self.snap_eps);
         let r = trk_r.max(r_v);
         let (ix0, ix1) = self.span_x(v.x - r, v.x + r);
         let (iy0, iy1) = self.span_y(v.y - r, v.y + r);
@@ -510,13 +545,17 @@ impl PfGrid {
                 }
             }
         }
-        let v_trk_r = via_mm / 2.0 + self.base_hw + self.clr + self.snap_eps;
+        let hclr = sc.hole_clearance_mm;
+        let v_trk_r = (via_mm / 2.0 + self.base_hw + self.clr + self.snap_eps).max(drill_mm / 2.0 + self.base_hw + hclr + self.snap_eps);
         let v_via_r = via_mm / 2.0 + self.vr + self.clr + self.snap_eps;
         for &vp in &route.vias {
             let (vi, vj) = self.ij(vp);
             center_via.push(vj * self.nx + vi);
             let eff_h2h = sc.hole_to_hole_at(vp, via_mm / 2.0, base_h2h);
-            let r_v = v_via_r.max(drill_mm / 2.0 + self.hr + eff_h2h + self.snap_eps);
+            let r_v = v_via_r
+                .max(drill_mm / 2.0 + self.hr + eff_h2h + self.snap_eps)
+                .max(drill_mm / 2.0 + self.vr + hclr + self.snap_eps)
+                .max(via_mm / 2.0 + self.hr + hclr + self.snap_eps);
             let r = v_trk_r.max(r_v);
             let (ix0, ix1) = self.span_x(vp.0 - r, vp.0 + r);
             let (iy0, iy1) = self.span_y(vp.1 - r, vp.1 + r);
@@ -580,6 +619,18 @@ impl PfGrid {
                 self.paint_pad_fixed(sc, pad, trk_r, via_r, via_lo, via_hi, true, delta);
             }
         }
+        let hclr = sc.hole_clearance_mm;
+        for (hp, hrad, hnet) in &sc.pad_holes {
+            if !hnet.is_empty() && hnet == net {
+                let eff_h2h = sc.hole_to_hole_at(*hp, *hrad, base_h2h);
+                if hclr > self.clr {
+                    self.paint_disk_trk_fixed(*hp, hrad + self.base_hw + hclr + self.snap_eps, delta);
+                }
+                if hrad + self.vr + hclr > hrad + self.hr + eff_h2h {
+                    self.paint_disk_via_fixed(*hp, hrad + self.vr + hclr + self.snap_eps, delta);
+                }
+            }
+        }
         for arc in &sc.arcs {
             if arc.net == net {
                 self.paint_seg_fixed(arc.a, arc.b, arc.layer, arc.width / 2.0 + trk_r, arc.width / 2.0 + via_r, via_lo, via_hi, delta);
@@ -606,8 +657,8 @@ impl PfGrid {
                 let eff_h2h = sc.hole_to_hole_at((v.x, v.y), v.size / 2.0, base_h2h);
                 self.paint_disk_via_fixed((v.x, v.y), v.drill / 2.0 + self.hr + eff_h2h + self.snap_eps, -delta);
             } else {
-                // Unmask track copper of own locked/in_pad via; keep its hole-to-hole disk in fixed_via.
-                let r_t = v.size / 2.0 + trk_r;
+                // Unmask track copper (and drill halo) of own locked/in_pad via; keep its hole-to-hole disk in fixed_via.
+                let r_t = (v.size / 2.0 + trk_r).max(v.drill / 2.0 + self.base_hw + hclr + self.snap_eps);
                 let (ix0, ix1) = self.span_x(v.x - r_t, v.x + r_t);
                 let (iy0, iy1) = self.span_y(v.y - r_t, v.y + r_t);
                 let r2 = r_t * r_t;

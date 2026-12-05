@@ -146,3 +146,9 @@ id = "v016_cases"
 name = "0.16.0 cases: pcb bottleneck cut-capacity diagnosis and pcb shove push-and-shove routing"
 run = ["tests/cases/v016_cases.py", "{pcb}", "{work}"]
 covers = ["bottleneck", "shove", "edit"]
+
+[[step]]
+id = "v017_cases"
+name = "0.17.0 cases: pcb tidy octilinear 0/45/90-degree track straightening"
+run = ["tests/cases/v017_cases.py", "{pcb}", "{work}"]
+covers = ["tidy", "edit"]
