@@ -9,8 +9,7 @@
 
 name = "jlcpcb-6layer-1.6mm"
 layers = 6
-checked = "2026-11-10"
-economic_rules_read = false     # see the note at the end of this file
+checked = "2026-12-05"
 
 [limits]
 track_mm = 0.15                 # fab 0.09 at 1 oz on more than 2 layers (jlcpcb.com/capabilities/pcb-capabilities, read 15 Nov 2026; it was 0.127)
@@ -31,7 +30,8 @@ mask_dam_other_mm = 0.254       # fab: solder mask bridge, other colours
 inner_hole_via_mm = 0.2         # inner copper of another net to a via hole
 inner_hole_comp_mm = 0.3        # inner copper of another net to a component hole
 
-# Board specs JLCPCB's Economic assembly does not take: not read for 6 layers. The assembly capabilities page lists
-# 6-layer boards for Economic assembly but gives no colour or finish rules for them (read 13 Nov 2026), so
-# `pcb check` warns `spec-unchecked` in place of judging the spec. Check the page on order day (GUIDELINES check 16).
-# Until 0.5.1 this file carried the 4-layer file's refusals, which are keyed to 4 and 2 layers and never applied.
+# Board specs JLCPCB's Economic assembly does not take (verified on JLCPCB order page, 5 Dec 2026):
+# Standard PCB and Economic PCBA only go up to 4 layers; 6-layer boards require Advanced PCB/PCBA.
+[[economic_refuses]]
+when = { layers = 6 }
+why = "JLCPCB Standard PCB and Economic PCBA only go up to 4 layers; 6-layer boards require Advanced PCB/PCBA"

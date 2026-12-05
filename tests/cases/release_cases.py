@@ -1272,6 +1272,27 @@ def g_m5a():
     want("m5a spec", ("spec", "economic") in f and ("spec", "economic") not in f2 and ("spec", "economic") not in f3 and c4.get("code") == "config",
          f"black ENIG refused for Economic, black HASL and a standard order not, an unknown service refused ({sorted(f)} {sorted(f2)} {sorted(f3)} {c4.get('code')})", c, c2, c3, c4)
 
+    # source: am3356-sbc 0.2.0 (owner, 5 Dec 2026): JLCPCB Standard PCB and Economic PCBA only go up to 4 layers;
+    # 6-layer boards require Advanced PCB/PCBA and must be refused under Economic assembly with or without [finish]
+    def checked6(name, extra=""):
+        d6 = F.synth(M3, name, "b.SetCopperLayerCount(6)\n" + VIA + two, toml_extra=extra)
+        tp = os.path.join(d6, "pcb.toml")
+        t = open(tp).read().replace("layers = 2", "layers = 6").replace("jlcpcb-2layer-1.6mm", "jlcpcb-6layer-1.6mm")
+        open(tp, "w").write(t)
+        c6 = P.pcb("check", "--project", d6, "--work", W(name + "_c"))
+        return c6, {(x["check"], x["item"]) for x in c6["data"].get("findings", []) if not x["waived"]}
+
+    c6_fin, f6_fin = checked6("m5_spec_6layer_fin", '\n[finish]\nmask = "green"\nsilk = "white"\ncopper = "enig"\n')
+    c6_nofin, f6_nofin = checked6("m5_spec_6layer_nofin")
+    c6_std, f6_std = checked6("m5_spec_6layer_std", '\n[finish]\nmask = "green"\nsilk = "white"\ncopper = "enig"\n[assembly]\nservice = "standard"\n')
+    w6_codes = {w["code"] for w in c6_fin.get("warnings", [])}
+    want("0.18.0 spec_6layer_economic",
+         ("spec", "economic") in f6_fin and "spec-unchecked" not in w6_codes
+         and ("spec", "economic") in f6_nofin
+         and ("spec", "economic") not in f6_std,
+         f"6-layer Economic refused with and without [finish], not warned spec-unchecked, allowed with service=standard ({sorted(f6_fin)} {sorted(f6_nofin)} {sorted(f6_std)} {sorted(w6_codes)})",
+         c6_fin, c6_nofin, c6_std)
+
     # source: M5 proposal, assumption 1: parts assembled on the bottom are reported until their rotations are verified
     def flip_r1(t):
         i = t.index('(property "Reference" "R1"')
