@@ -1,0 +1,188 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "urn:pcb:tidy",
+ "title": "pcb tidy output",
+ "allOf": [
+  {
+   "$ref": "urn:pcb:envelope"
+  }
+ ],
+ "properties": {
+  "schema": {
+   "const": "pcb/tidy/1"
+  }
+ },
+ "if": {
+  "properties": {
+   "outcome": {
+    "enum": [
+     "done",
+     "rejected"
+    ]
+   }
+  }
+ },
+ "then": {
+  "properties": {
+   "data": {
+    "type": "object",
+    "required": [
+     "rules",
+     "layers",
+     "min_length_mm",
+     "angle_tol_deg",
+     "before_off_45_segments",
+     "after_off_45_segments",
+     "before_off_45_mm",
+     "after_off_45_mm",
+     "locked_or_critical_skipped",
+     "chains_tidied",
+     "chains_skipped",
+     "passes",
+     "nets",
+     "ops",
+     "edit",
+     "fixed",
+     "regressions",
+     "allowed",
+     "drc_total_before",
+     "drc_total_after",
+     "written"
+    ],
+    "properties": {
+     "rules": {
+      "type": "object",
+      "required": [
+       "board_clearance_mm",
+       "clearance_mm",
+       "edge_mm",
+       "hole_to_hole_mm",
+       "via_mm",
+       "drill_mm"
+      ]
+     },
+     "layers": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "min_length_mm": {
+      "type": "number",
+      "minimum": 0
+     },
+     "angle_tol_deg": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "exclusiveMaximum": 22.5
+     },
+     "before_off_45_segments": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "after_off_45_segments": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "before_off_45_mm": {
+      "type": "number",
+      "minimum": 0
+     },
+     "after_off_45_mm": {
+      "type": "number",
+      "minimum": 0
+     },
+     "locked_or_critical_skipped": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "chains_tidied": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "chains_skipped": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "passes": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "nets": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "required": [
+        "net",
+        "before_off_45",
+        "after_off_45",
+        "before_mm",
+        "after_mm",
+        "chains_tidied",
+        "chains_skipped",
+        "methods"
+       ],
+       "properties": {
+        "net": { "type": "string" },
+        "before_off_45": { "type": "integer", "minimum": 0 },
+        "after_off_45": { "type": "integer", "minimum": 0 },
+        "before_mm": { "type": "number", "minimum": 0 },
+        "after_mm": { "type": "number", "minimum": 0 },
+        "chains_tidied": { "type": "integer", "minimum": 0 },
+        "chains_skipped": { "type": "integer", "minimum": 0 },
+        "methods": { "type": "array", "items": { "type": "string" } }
+       }
+      }
+     },
+     "ops": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "required": [
+        "op"
+       ]
+      }
+     },
+     "edit": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "fixed": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "regressions": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "allowed": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "drc_total_before": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "drc_total_after": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "written": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    }
+   }
+  }
+ }
+}

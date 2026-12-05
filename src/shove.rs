@@ -269,6 +269,8 @@ pub(crate) struct Scene<'a> {
     pub(crate) bbox: (f64, f64, f64, f64),
     /// Conditional `.kicad_dru` courtyard waivers: `(courtyard_bboxes, require_both, relaxed_hole_to_hole_mm)`.
     pub(crate) courtyard_h2h: Vec<(Vec<(f64, f64, f64, f64)>, bool, f64)>,
+    /// Board `min_hole_clearance` (mm) from companion `.kicad_pro` (copper-to-hole clearance for NPTH/drills).
+    pub(crate) hole_clearance_mm: f64,
 }
 
 fn poly_bbox(poly: &[P]) -> (f64, f64, f64, f64) {
@@ -431,14 +433,21 @@ impl<'a> Scene<'a> {
         let edge: Vec<(P, P)> = b.outline.iter().map(|s| ((s.x0, s.y0), (s.x1, s.y1))).collect();
         let outline_ring = build_outline_ring(&edge);
         let bbox = b.bbox();
-        Scene { b, st, tracks, vias, pads, pad_holes, arcs, track_keepouts, via_keepouts, edge, outline_ring, bbox, courtyard_h2h: vec![] }
+        Scene { b, st, tracks, vias, pads, pad_holes, arcs, track_keepouts, via_keepouts, edge, outline_ring, bbox, courtyard_h2h: vec![], hole_clearance_mm: 0.0 }
     }
 
-    fn attach_dru_courtyards(&mut self, board_path: &Path) {
-        let Ok(dru) = std::fs::read_to_string(board_path.with_extension("kicad_dru")) else {
-            return;
-        };
-        self.attach_dru_courtyards_str(&dru);
+    pub(crate) fn attach_dru_courtyards(&mut self, board_path: &Path) {
+        if let Ok(pro) = std::fs::read_to_string(board_path.with_extension("kicad_pro"))
+            && let Ok(v) = serde_json::from_str::<serde_json::Value>(&pro)
+            && let Some(hc) = v.pointer("/board/design_settings/rules/min_hole_clearance").and_then(|x| x.as_f64())
+            && hc.is_finite()
+            && hc > 0.0
+        {
+            self.hole_clearance_mm = hc;
+        }
+        if let Ok(dru) = std::fs::read_to_string(board_path.with_extension("kicad_dru")) {
+            self.attach_dru_courtyards_str(&dru);
+        }
     }
 
     fn attach_dru_courtyards_str(&mut self, dru: &str) {
@@ -789,6 +798,19 @@ impl<'a> Scene<'a> {
                 hits.push(Hit::Pad { net: p.net.clone(), at: (p.x, p.y), layer });
             }
         }
+        if self.hole_clearance_mm > clr {
+            let hclr = self.hole_clearance_mm;
+            let hqbb = seg_bb(a, b, hw + hclr);
+            for (hp, hrad, hnet) in &self.pad_holes {
+                if !hnet.is_empty() && skip_nets.contains(&hnet.as_str()) {
+                    continue;
+                }
+                let hbb = (hp.0 - hrad, hp.1 - hrad, hp.0 + hrad, hp.1 + hrad);
+                if bb_overlap(hqbb, hbb) && point_seg_dist(*hp, a, b) - hw - hrad < hclr - 1e-9 {
+                    hits.push(Hit::Hole { net: hnet.clone(), at: *hp });
+                }
+            }
+        }
         for arc in &self.arcs {
             if arc.layer != layer || skip_nets.contains(&arc.net.as_str()) {
                 continue;
@@ -810,9 +832,10 @@ impl<'a> Scene<'a> {
             if !v.alive || !(v.lo <= layer && layer <= v.hi) || skip_nets.contains(&v.net.as_str()) {
                 continue;
             }
-            let r = v.size / 2.0;
-            let vbb = (v.x - r, v.y - r, v.x + r, v.y + r);
-            if bb_overlap(qbb, vbb) && point_seg_dist((v.x, v.y), a, b) - hw - r < clr - 1e-9 {
+            let r_eff = (v.size / 2.0 + clr).max(v.drill / 2.0 + self.hole_clearance_mm);
+            let r_box = r_eff - clr;
+            let vbb = (v.x - r_box, v.y - r_box, v.x + r_box, v.y + r_box);
+            if bb_overlap(qbb, vbb) && point_seg_dist((v.x, v.y), a, b) - hw < r_eff - 1e-9 {
                 hits.push(Hit::Via(id));
             }
         }
@@ -825,6 +848,7 @@ impl<'a> Scene<'a> {
         let mut hits = vec![];
         let vr = size / 2.0;
         let hr = drill / 2.0;
+        let hclr = self.hole_clearance_mm;
         for &(ep0, ep1) in &self.edge {
             if point_seg_dist(p, ep0, ep1) - vr < edge_clr - 1e-9 {
                 hits.push(Hit::Edge { at: p });
@@ -837,17 +861,20 @@ impl<'a> Scene<'a> {
                 hits.push(Hit::Keepout { at: p, layer: lo });
             }
         }
-        // Hole-to-hole against all drilled pads (honouring any conditional .kicad_dru courtyard waiver).
+        // Hole-to-hole against all drilled pads (honouring any conditional .kicad_dru courtyard waiver)
+        // plus copper-to-hole clearance against other-net and NPTH drill holes.
         for &(hp, hrad, ref hnet) in &self.pad_holes {
             let eff_h2h = self.hole_to_hole_pair(p, vr, hp, hrad, h2h);
-            if dist(p, hp) - hr - hrad < eff_h2h - 1e-9 {
+            let h2h_clash = dist(p, hp) - hr - hrad < eff_h2h - 1e-9;
+            let hole_cu_clash = (hnet.is_empty() || !skip_nets.contains(&hnet.as_str())) && dist(p, hp) - vr - hrad < hclr - 1e-9;
+            if h2h_clash || hole_cu_clash {
                 hits.push(Hit::Hole { net: hnet.clone(), at: hp });
             }
         }
         // Copper clearance on each layer in lo..=hi (and prevent placing a new via inside a same-net SMD pad).
         let mut seen_tracks = BTreeSet::new();
         let mut seen_vias = BTreeSet::new();
-        let reach = vr + clr;
+        let reach = (vr + clr).max(hr + hclr);
         let qbb = (p.0 - reach, p.1 - reach, p.0 + reach, p.1 + reach);
         for pad in &self.pads {
             if !pad.is_npth && skip_nets.contains(&pad.net.as_str()) {
@@ -857,7 +884,7 @@ impl<'a> Scene<'a> {
                 }
                 continue;
             }
-            if pad.layers.iter().any(|&l| lo <= l && l <= hi) && bb_overlap(qbb, pad.bbox) && pad.shape.to_point(p) - vr < clr - 1e-9 {
+            if pad.layers.iter().any(|&l| lo <= l && l <= hi) && bb_overlap(qbb, pad.bbox) && pad.shape.to_point(p) < reach - 1e-9 {
                 hits.push(Hit::Pad { net: pad.net.clone(), at: (pad.x, pad.y), layer: lo });
             }
         }
@@ -865,7 +892,7 @@ impl<'a> Scene<'a> {
             if !(lo <= arc.layer && arc.layer <= hi) || skip_nets.contains(&arc.net.as_str()) {
                 continue;
             }
-            if point_seg_dist(p, arc.a, arc.b) - vr - arc.width / 2.0 < clr - 1e-9 {
+            if point_seg_dist(p, arc.a, arc.b) - arc.width / 2.0 < reach - 1e-9 {
                 hits.push(Hit::Arc { net: arc.net.clone(), at: ((arc.a.0 + arc.b.0) / 2.0, (arc.a.1 + arc.b.1) / 2.0), layer: arc.layer, locked: arc.locked, critical: arc.critical });
             }
         }
@@ -874,7 +901,7 @@ impl<'a> Scene<'a> {
                 continue;
             }
             let tbb = seg_bb(t.a, t.b, t.width / 2.0);
-            if bb_overlap(qbb, tbb) && point_seg_dist(p, t.a, t.b) - vr - t.width / 2.0 < clr - 1e-9 && seen_tracks.insert(id) {
+            if bb_overlap(qbb, tbb) && point_seg_dist(p, t.a, t.b) - t.width / 2.0 < reach - 1e-9 && seen_tracks.insert(id) {
                 hits.push(Hit::Track(id));
             }
         }
@@ -883,8 +910,14 @@ impl<'a> Scene<'a> {
                 continue;
             }
             let eff_h2h = self.hole_to_hole_pair(p, vr, (v.x, v.y), v.size / 2.0, h2h);
-            let hole_clash = dist(p, (v.x, v.y)) - hr - v.drill / 2.0 < eff_h2h - 1e-9;
-            let cu_clash = !skip_nets.contains(&v.net.as_str()) && v.lo <= hi && lo <= v.hi && dist(p, (v.x, v.y)) - vr - v.size / 2.0 < clr - 1e-9;
+            let d = dist(p, (v.x, v.y));
+            let hole_clash = d - hr - v.drill / 2.0 < eff_h2h - 1e-9;
+            let cu_clash = !skip_nets.contains(&v.net.as_str())
+                && v.lo <= hi
+                && lo <= v.hi
+                && (d - vr - v.size / 2.0 < clr - 1e-9
+                    || d - vr - v.drill / 2.0 < hclr - 1e-9
+                    || d - hr - v.size / 2.0 < hclr - 1e-9);
             if (hole_clash || cu_clash) && seen_vias.insert(id) {
                 if hole_clash && skip_nets.contains(&v.net.as_str()) {
                     hits.push(Hit::Hole { net: v.net.clone(), at: (v.x, v.y) });
@@ -1271,18 +1304,28 @@ impl PathGrid {
                 }
             }
         }
-        // Paint fixed pad drill holes (all nets)
-        for &(hp, hrad, _) in &sc.pad_holes {
-            let eff_h2h = sc.hole_to_hole_at(hp, hrad, rules.hole_to_hole_mm);
-            let r = hrad + hr + eff_h2h + grid_margin;
+        // Paint fixed pad drill holes (hole_to_hole for all nets, plus min_hole_clearance for other-net / NPTH holes).
+        let hclr = sc.hole_clearance_mm;
+        for (hp, hrad, hnet) in &sc.pad_holes {
+            let eff_h2h = sc.hole_to_hole_at(*hp, *hrad, rules.hole_to_hole_mm);
+            let other_hole = hnet.is_empty() || !skip_nets.contains(&hnet.as_str());
+            let r_v = (hrad + hr + eff_h2h).max(if other_hole { hrad + vr + hclr } else { 0.0 }) + grid_margin;
+            let r_t = if other_hole && hclr > rules.clearance_mm { hrad + hw + hclr + grid_margin } else { 0.0 };
+            let r = r_v.max(r_t);
             let (ix0, ix1) = span(hp.0 - r, hp.0 + r, x0, nx - 1);
             let (iy0, iy1) = span(hp.1 - r, hp.1 + r, y0, ny - 1);
             for j in iy0..=iy1 {
                 let py = y0 + j as f64 * pitch;
                 for i in ix0..=ix1 {
                     let px = x0 + i as f64 * pitch;
-                    if dist((px, py), hp) < r {
+                    let d = dist((px, py), *hp);
+                    if d < r_v {
                         mark(&mut via, j * nx + i, CELL_FIXED);
+                    }
+                    if r_t > 0.0 && d < r_t {
+                        for layer_buf in &mut trk {
+                            mark(layer_buf, j * nx + i, CELL_FIXED);
+                        }
                     }
                 }
             }
@@ -1362,8 +1405,11 @@ impl PathGrid {
             };
             let eff_h2h = sc.hole_to_hole_at((v.x, v.y), v.size / 2.0, rules.hole_to_hole_mm);
             let local_h2h_r = hr + eff_h2h + grid_margin;
-            let r_t = v.size / 2.0 + trk_r;
-            let r_v = (v.size / 2.0 + via_r).max(v.drill / 2.0 + local_h2h_r);
+            let r_t = (v.size / 2.0 + trk_r).max(v.drill / 2.0 + hw + hclr + grid_margin);
+            let r_v = (v.size / 2.0 + via_r)
+                .max(v.drill / 2.0 + local_h2h_r)
+                .max(v.drill / 2.0 + vr + hclr + grid_margin)
+                .max(v.size / 2.0 + hr + hclr + grid_margin);
             let r = if same_net { v.drill / 2.0 + local_h2h_r } else { r_t.max(r_v) };
             let (ix0, ix1) = span(v.x - r, v.x + r, x0, nx - 1);
             let (iy0, iy1) = span(v.y - r, v.y + r, y0, ny - 1);
@@ -1705,7 +1751,7 @@ pub(crate) fn simplify_poly(pts: &[P]) -> Vec<P> {
 }
 
 /// Resolve CLI layer names against board copper layers.
-fn resolve_layers(st: &Stack, requested: &[String]) -> Result<Vec<usize>> {
+pub(crate) fn resolve_layers(st: &Stack, requested: &[String]) -> Result<Vec<usize>> {
     if requested.is_empty() {
         return Ok((0..st.layers.len()).collect());
     }
@@ -1901,7 +1947,7 @@ fn validate_numeric_opts(width_mm: Option<f64>, clearance_mm: Option<f64>, via_m
     Ok(())
 }
 
-fn effective_rules(board_path: &Path, clearance_mm: Option<f64>, via_mm: Option<f64>, drill_mm: Option<f64>) -> Rules {
+pub(crate) fn effective_rules(board_path: &Path, clearance_mm: Option<f64>, via_mm: Option<f64>, drill_mm: Option<f64>) -> Rules {
     let mut r = board_rules(board_path);
     // Honour stricter hole_to_hole minimums from a companion .kicad_dru (e.g. a 0.50 mm board rule
     // paired with a 0.25 mm BGA courtyard waiver in .kicad_pro).
@@ -3822,10 +3868,17 @@ impl<'a> Shover<'a> {
 
     /// Emit minimal byte-preserving `pcb edit` operations for all changes made in `self.sc`.
     pub(crate) fn emit_ops(&self) -> Vec<Op> {
+        self.sc.emit_ops()
+    }
+}
+
+impl<'a> Scene<'a> {
+    /// Emit minimal byte-preserving `pcb edit` operations for all changes made in `self`.
+    pub(crate) fn emit_ops(&self) -> Vec<Op> {
         let mut ops = vec![];
         // 1. Delete removed original tracks.
-        for t in self.sc.tracks.iter().filter(|t| t.orig_idx.is_some() && !t.alive) {
-            let orig = &self.sc.b.tracks[t.orig_idx.unwrap()];
+        for t in self.tracks.iter().filter(|t| t.orig_idx.is_some() && !t.alive) {
+            let orig = &self.b.tracks[t.orig_idx.unwrap()];
             ops.push(match &orig.uuid {
                 Some(u) => Op::Delete {
                     what: What::Track,
@@ -3852,8 +3905,8 @@ impl<'a> Shover<'a> {
             });
         }
         // 2. Delete removed original vias, or emit MoveVia for moved original vias.
-        for v in self.sc.vias.iter().filter(|v| v.orig_idx.is_some()) {
-            let orig = &self.sc.b.vias[v.orig_idx.unwrap()];
+        for v in self.vias.iter().filter(|v| v.orig_idx.is_some()) {
+            let orig = &self.b.vias[v.orig_idx.unwrap()];
             if !v.alive {
                 ops.push(match &orig.uuid {
                     Some(u) => Op::Delete {
@@ -3882,7 +3935,6 @@ impl<'a> Shover<'a> {
             } else if dist((v.x, v.y), (v.orig_x, v.orig_y)) > 1e-6 {
                 // Prefer MoveVia if unique at orig position (Chebyshev L_inf matching edit::apply::near); otherwise Delete + AddVia.
                 let dup = self
-                    .sc
                     .b
                     .vias
                     .iter()
@@ -3920,7 +3972,7 @@ impl<'a> Shover<'a> {
             }
         }
         // 3. Add newly created vias.
-        for v in self.sc.vias.iter().filter(|v| v.orig_idx.is_none() && v.alive) {
+        for v in self.vias.iter().filter(|v| v.orig_idx.is_none() && v.alive) {
             ops.push(Op::AddVia {
                 net: v.net.clone(),
                 at: [v.x, v.y],
@@ -3931,7 +3983,7 @@ impl<'a> Shover<'a> {
             });
         }
         // 4. Coalesce newly created tracks into polylines per (net, layer, width, locked).
-        let added: Vec<&MTrack> = self.sc.tracks.iter().filter(|t| t.orig_idx.is_none() && t.alive).collect();
+        let added: Vec<&MTrack> = self.tracks.iter().filter(|t| t.orig_idx.is_none() && t.alive).collect();
         let mut used = vec![false; added.len()];
         for i in 0..added.len() {
             if used[i] {
@@ -3978,7 +4030,7 @@ impl<'a> Shover<'a> {
             let pts_arr: Vec<[f64; 2]> = pts.into_iter().map(|p| [p.0, p.1]).collect();
             ops.push(Op::AddTrack {
                 net: first.net.clone(),
-                layer: self.sc.st.layers[first.layer].clone(),
+                layer: self.st.layers[first.layer].clone(),
                 width: first.width,
                 points: pts_arr,
                 free_start: false,

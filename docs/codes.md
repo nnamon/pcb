@@ -17,9 +17,9 @@ Every `pcb` error and warning carries one of these codes (see `src/contract.rs` 
 | `edit-mismatch` | refused | The item is there but not as the operation expects (another net, width or position): the board has changed under the edit | Read the board again and rewrite the operation |
 | `edit-locked` | refused | The item is locked | Add `"unlock": true` to the operation if changing it is meant |
 | `edit-unjoined` | refused | New copper touches no copper of its net at an end | Fix the point, or mark the end free (`free_start`, `free_end`, `free`) |
-| `critical-net` | refused | A net named in `--nets` or `--rip`, or targeted by `pcb shove`, is class `critical` in `pcb.toml` | Lay it with `pcb edit` or `--prewire`; the routers never rip, shove or lay critical nets |
+| `critical-net` | refused | A net named in `--nets` or `--rip`, or targeted by `pcb shove` or `pcb tidy`, is class `critical` in `pcb.toml` | Lay it with `pcb edit` or `--prewire`; the routers never rip, shove, tidy or lay critical nets |
 | `critical-open` | refused | With `--project`: a net of class `critical` is not fully connected before the router runs | Lay the critical nets first, by hand, with `pcb edit` or with `--prewire` |
-| `unknown-net` | refused | A net named in `--nets`, `--rip`, `pcb bottleneck` or `pcb shove` is not on the board | Check the name with `pcb info --net` |
+| `unknown-net` | refused | A net named in `--nets`, `--rip`, `pcb bottleneck`, `pcb shove` or `pcb tidy` is not on the board | Check the name with `pcb info --net` |
 | `non-ascii-net` | refused | A net name has non-ASCII characters, which Freerouting cannot take | Rename the net |
 | `arc-unsupported` | refused | The board has track arcs, which `pcb route` does not handle yet, or a net `pcb zone` absorbs into a net tie has arcs | Replace the arcs with segments, or route by hand |
 | `bad-layer` | refused | A routing layer is not a copper layer of the board | Use the board's copper layer names |
@@ -86,7 +86,7 @@ Every `pcb` error and warning carries one of these codes (see `src/contract.rs` 
 | `mask-dam` | release, check --fab | Mask openings closer together than the fab's solder mask bridge (fab file `mask_dam_mm`): the fab opens the mask across the gap. Inspect those pads for solder bridges |
 | `version-not-on-board` | release | No `[[text]]` entry prints the project version on the board (`{version}`) |
 | `finish-unset` | release, render | pcb.toml has no `[finish]`: release has no order options to print, and `render --look` falls back to green mask, white silkscreen, lead-free HASL |
-| `drc-allowed` | zone, tune, shove | A DRC kind grew within its `pcb.toml [[drc_allow]]` allowance; the message names it |
+| `drc-allowed` | zone, tune, shove, tidy | A DRC kind grew within its `pcb.toml [[drc_allow]]` allowance; the message names it |
 | `second-run-failed` | route | The router's second run (no region keep-outs) failed or timed out; the first run's result stands |
 | `join-outside-region` | route | The router joined tracks wholly outside the region in their middle; they were left unsplit |
 | `unplaced` | sync, place | Parts added beside the board, or with no `[[place]]` and off the board |

@@ -1,6 +1,6 @@
 # pcb
 
-`pcb` is a command-line tool that takes a KiCad project from an empty folder through parts, placement, routing, copper zones and checks to the Gerber, BOM and CPL files JLCPCB makes and assembles a board from. It is written to be driven by an AI agent as much as by a person. An agent can't look at the board, so a regulator wired by the wrong pin numbering, or a part the assembly line turns the wrong way, would show up only in JLCPCB's order preview or on the boards that arrive. `pcb` checks against JLCPCB's own data instead: `pcb sync` refuses a pin whose name differs from JLCPCB's symbol, and `pcb parts` matches each assembled footprint to JLCPCB's to solve the CPL rotation. `pcb edit`, `route`, `place`, `zone`, `paste` and `art` keep the old board if KiCad's DRC gets worse, and `pcb release` reads the plotted Gerbers back against the board's nets and JLCPCB's limits before anything is ordered.
+`pcb` is a command-line tool that takes a KiCad project from an empty folder through parts, placement, routing, copper zones and checks to the Gerber, BOM and CPL files JLCPCB makes and assembles a board from. It is written to be driven by an AI agent as much as by a person. An agent can't look at the board, so a regulator wired by the wrong pin numbering, or a part the assembly line turns the wrong way, would show up only in JLCPCB's order preview or on the boards that arrive. `pcb` checks against JLCPCB's own data instead: `pcb sync` refuses a pin whose name differs from JLCPCB's symbol, and `pcb parts` matches each assembled footprint to JLCPCB's to solve the CPL rotation. `pcb edit`, `route`, `shove`, `tidy`, `tune`, `place`, `zone`, `paste` and `art` keep the old board if KiCad's DRC gets worse, and `pcb release` reads the plotted Gerbers back against the board's nets and JLCPCB's limits before anything is ordered.
 
 It works within these limits:
 - JLCPCB only, 1.6 mm boards;
@@ -13,7 +13,7 @@ It works within these limits:
 
 ## Workflow
 
-These steps take a new board from an empty folder to an order. `pcb route`, `pcb bottleneck`, `pcb shove`, `pcb edit`, `pcb info` and `pcb render` take the board's path; the other commands find `pcb.toml` in the current folder, or in `--project DIR`.
+These steps take a new board from an empty folder to an order. `pcb route`, `pcb bottleneck`, `pcb shove`, `pcb tidy`, `pcb edit`, `pcb info` and `pcb render` take the board's path; the other commands find `pcb.toml` in the current folder, or in `--project DIR`.
 
 1. Run `pcb new my-board --size 60x40`. It prints:
 
@@ -143,7 +143,7 @@ Three frames are in use, and a value in the wrong one moves a part or a region b
 | Frame | Origin and axes | Used by |
 | --- | --- | --- |
 | Centred | The outline's bounding-box centre, y up, mm | `[[place]]`, `[outline]` GeoJSON, `[[art]]` and `[[text]]` with `frame = "centre"`, the CPL, the Gerbers |
-| KiCad | KiCad's origin, y down, mm | `pcb route --region`, `pcb bottleneck`, `pcb shove`, `pcb edit` points, `[[keepout]] rect`, `[[stitch]] rect`, `frame = "board"`, `pcb render --region`, `pcb info` |
+| KiCad | KiCad's origin, y down, mm | `pcb route --region`, `pcb bottleneck`, `pcb shove`, `pcb tidy`, `pcb edit` points, `[[keepout]] rect`, `[[stitch]] rect`, `frame = "board"`, `pcb render --region`, `pcb info` |
 | Datum A | The board's lower-left corner, y up, mm | The placement table of `pcb drawing` |
 
 A board `pcb sync` makes has the outline's top-left corner at KiCad (20, 20). On a board W × H mm, the centred point (x, y) is KiCad (20 + W/2 + x, 20 + H/2 − y): on 60 × 40 mm the centre is KiCad (50, 40) and the whole board is the region `20,20,80,60`. `[[edge]] side` names the edge as the board is drawn, so `top` is the edge at the smaller KiCad y.
@@ -152,8 +152,8 @@ A board `pcb sync` makes has the outline's top-left corner at KiCad (20, 20). On
 
 ### When the board changes
 
-`pcb edit`, `route`, `shove`, `tune`, `place`, `zone`, `paste` and `art` write through one gate. It runs KiCad's DRC on the board before and after the change. A result with any new violation is written beside the output as `<name>.rejected.kicad_pcb` (for example `hw/my-board.rejected.kicad_pcb`) with the new violations listed, and the board is left as it was. Some growth is accepted:
-- `zone`, `place`, `paste`, `art`, `tune` and `shove` accept what a `[[drc_allow]]` entry names, up to its `max` and with a reason;
+`pcb edit`, `route`, `shove`, `tidy`, `tune`, `place`, `zone`, `paste` and `art` write through one gate. It runs KiCad's DRC on the board before and after the change. A result with any new violation is written beside the output as `<name>.rejected.kicad_pcb` (for example `hw/my-board.rejected.kicad_pcb`) with the new violations listed, and the board is left as it was. Some growth is accepted:
+- `zone`, `place`, `paste`, `art`, `tune`, `shove` and `tidy` accept what a `[[drc_allow]]` entry names, up to its `max` and with a reason;
 - `place` accepts unconnected items on the nets whose tracks it removed;
 - `route` accepts unconnected items and dangling vias on nets that have a zone, which the next `pcb zone` joins.
 
@@ -309,7 +309,7 @@ Checks 1, 5, 17, 18 and 20, and the rest of check 4, are a person's or a reviewe
 | --- | --- |
 | Start | `pcb new`; `pcb init BOARD`; `pcb doctor` |
 | Parts and circuit | `pcb search WORDS`, `pcb symbol [CODES]`, `pcb parts`, `pcb sync` |
-| Layout | `pcb place [--suggest]`, `pcb route BOARD`, `pcb bottleneck BOARD` (cut-capacity diagnosis of open nets), `pcb shove BOARD` (push-and-shove routing, track/via dragging and gap opening), `pcb edit BOARD`, `pcb tune` (brings `[[length]]` members into their window), `pcb zone`, `pcb paste`, `pcb art` |
+| Layout | `pcb place [--suggest]`, `pcb route BOARD`, `pcb bottleneck BOARD` (cut-capacity diagnosis of open nets), `pcb shove BOARD` (push-and-shove routing, track/via dragging and gap opening), `pcb tidy BOARD` (straightens off-45° tracks into clean 0°/45°/90° routing), `pcb edit BOARD`, `pcb tune` (brings `[[length]]` members into their window), `pcb zone`, `pcb paste`, `pcb art` |
 | Checks | `pcb check [--fab]`, `pcb quality`, `pcb length` (each `[[length]]` member's routed length pad to pad, via barrels counted) |
 | Gates and release | `pcb gate status`, `pcb gate pass NAME`, `pcb release -o DIR`, `pcb compare-gerbers A B` (two Gerber sets compared shape by shape; every difference needs an explanation or the outcome is rejected) |
 | Inspection | `pcb status`; `pcb info BOARD` (the board, one part or one net); `pcb diff A B` (two boards or git revisions as `REV:path`: parts moved, copper per net, zones); `pcb render BOARD` (a PNG with nets labelled, or `--look` for the board as it will look made, in the `[finish]` colours); `pcb drawing placement` |
