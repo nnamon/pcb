@@ -119,6 +119,18 @@ impl Fab {
             (hit && !excused).then(|| r.why.clone())
         })
     }
+
+    /// Why the Economic assembly service refuses this layer count unconditionally, regardless of `[finish]`.
+    pub fn economic_layer_refusal(&self, layers: u32) -> Option<String> {
+        self.economic_refuses.iter().find_map(|r| {
+            let hit = r.when.layers == Some(layers)
+                && r.when.mask.is_none()
+                && r.when.copper.is_none()
+                && r.unless_mask.is_empty()
+                && r.unless_copper.is_empty();
+            hit.then(|| r.why.clone())
+        })
+    }
 }
 
 #[cfg(test)]
@@ -151,13 +163,15 @@ mod tests {
     }
 
     #[test]
-    fn six_layer_economic_rules_are_marked_unread() {
-        // source: pcb 0.5.1 README review. The 6-layer file carried the 4-layer file's refusals, keyed to 4 and 2
-        // layers, so a 6-layer board was never judged and looked as if it had been.
+    fn six_layer_refuses_economic_assembly() {
+        // source: am3356-sbc 0.2.0 (owner, 5 Dec 2026). JLCPCB Standard PCB and Economic PCBA only go up to
+        // 4 layers; 6-layer boards require Advanced PCB/PCBA regardless of solder mask or surface finish.
         let f6 = load("jlcpcb-6layer-1.6mm").unwrap();
-        assert!(!f6.economic_rules_read);
-        assert!(f6.economic_refuses.is_empty());
-        for n in ["jlcpcb-2layer-1.6mm", "jlcpcb-4layer-1.6mm"] {
+        assert!(f6.economic_rules_read);
+        assert!(f6.economic_refusal(6, "green", "enig").is_some());
+        assert!(f6.economic_refusal(6, "green", "hasl-lead-free").is_some());
+        assert!(f6.economic_layer_refusal(6).is_some());
+        for n in ["jlcpcb-2layer-1.6mm", "jlcpcb-4layer-1.6mm", "jlcpcb-6layer-1.6mm"] {
             let f = load(n).unwrap();
             assert!(f.economic_rules_read && !f.economic_refuses.is_empty(), "{n}");
         }

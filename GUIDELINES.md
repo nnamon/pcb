@@ -185,7 +185,7 @@ A board is orderable only when every check below passes on the final files, or c
 
 16. **BOM/CPL.**
     - Every designator exists, and LCSC codes match the design.
-    - The board spec (layers, thickness, colour, finish, quantity) is one the chosen assembly service accepts: JLCPCB's Economic assembly takes only the combinations in its capabilities table (in Nov 2026, 4-layer boards in green only and ENIG on green only). Check the table on the day, not only the parts (the badge carrier 0.7.2 specified 4-layer black ENIG with Economic assembly).
+    - The board spec (layers, thickness, colour, finish, quantity) is one the chosen assembly service accepts: JLCPCB Standard PCB and Economic PCBA only go up to 4 layers (6-layer boards require Advanced PCB/PCBA and are ineligible for Economic assembly), and Economic takes 4-layer boards in green only and ENIG on green only. Check the table on the day, not only the parts (the badge carrier 0.7.2 specified 4-layer black ENIG with Economic assembly; am3356-sbc 0.2.0 specified 6 layers with Economic assembly).
     - X/Y sit at the footprint centre in the Gerber origin.
     - Rotation is solved against JLCPCB's EasyEDA footprint, so pad 1 lands on pin 1. JLCPCB rotates counter-clockwise, viewed from the top.
     - Not-assembled pads are excluded.
@@ -213,7 +213,7 @@ Design to JLCPCB's standard 2-layer process with Economic assembly, all assemble
 
 | Rule | Project default | Why |
 | --- | --- | --- |
-| Layers, thickness, finish | 2 layers, 1.6 mm, 1 oz copper, HASL. 4 layers when the owner allows it: L2 and L3 solid GND, inner copper 0.5 oz | Cheapest; HASL is fine for 0.5 mm-pitch USB-C. On the badge carrier the power copper split a 2-layer ground under the power stage. Economic assembly takes 4-layer boards in green only, with ENIG on green only, and black 2-layer boards at 1.6 mm with HASL only (assembly capabilities page, 8 Nov 2026): settle colour and finish with the layer count, before layout |
+| Layers, thickness, finish | 2 layers, 1.6 mm, 1 oz copper, HASL. 4 layers when the owner allows it: L2 and L3 solid GND, inner copper 0.5 oz. Never 6 layers when Standard PCB / Economic PCBA is required | Cheapest; HASL is fine for 0.5 mm-pitch USB-C. On the badge carrier the power copper split a 2-layer ground under the power stage. JLCPCB Standard PCB and Economic PCBA only go up to 4 layers (6-layer boards require Advanced PCB/PCBA; verified 5 Dec 2026). Economic assembly takes 4-layer boards in green only, with ENIG on green only, and black 2-layer boards at 1.6 mm with HASL only (assembly capabilities page, 8 Nov 2026): settle colour and finish with the layer count, before layout |
 | Inner copper to holes (4 layers) | ≥ 0.3 mm from a component hole, ≥ 0.2 mm from a via (design to 0.35) | JLCPCB multilayer capabilities, checked 30 Oct 2026 |
 | Trace / gap | 0.15 / 0.15 mm | Standard process |
 | Vias | 0.3 mm drill / 0.6 mm pad | Standard process |

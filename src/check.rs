@@ -722,10 +722,15 @@ pub fn run_with(l: &Loaded, work: &Path, fab_read_back: bool) -> Result<Report> 
         add("cpl-bottom", "rotation".into(), bottom_assembled, format!("{bottom_assembled} part(s) are assembled on the bottom; pcb writes their CPL rotation as seen from the bottom (180 minus KiCad's angle, plus the part's offset), a rule JLCPCB does not publish. Check each in JLCPCB's placement preview, then waive this with the date"));
     }
     // the board spec against the assembly service (GUIDELINES check 16; the badge carrier 0.7.2 was 4-layer black
-    // ENIG with Economic assembly)
-    if let (Some(fin), true) = (&p.finish, asm.and_then(|a| a.service.as_deref()).unwrap_or("economic") == "economic")
-        && let Some(why) = fab.economic_refusal(p.project.layers, &fin.mask, &fin.copper) {
-        add("spec", "economic".into(), 1, format!("{} layers, {} mask, {}: {why} (fab file read {}). Change the spec, or set [assembly] service = \"standard\"", p.project.layers, fin.mask, fin.copper, fab.checked));
+    // ENIG with Economic assembly, and am3356-sbc 0.2.0 was 6-layer with Economic assembly)
+    if asm.and_then(|a| a.service.as_deref()).unwrap_or("economic") == "economic" {
+        if let Some(fin) = &p.finish {
+            if let Some(why) = fab.economic_refusal(p.project.layers, &fin.mask, &fin.copper) {
+                add("spec", "economic".into(), 1, format!("{} layers, {} mask, {}: {why} (fab file read {}). Change the spec, or set [assembly] service = \"standard\"", p.project.layers, fin.mask, fin.copper, fab.checked));
+            }
+        } else if let Some(why) = fab.economic_layer_refusal(p.project.layers) {
+            add("spec", "economic".into(), 1, format!("{} layers: {why} (fab file read {}). Change to 2 or 4 layers, or set [assembly] service = \"standard\"", p.project.layers, fab.checked));
+        }
     }
     // an outline with arcs: pours fill to chords of a rounded corner and read back under the limit, so the board's
     // own copper-to-edge setting carries the margin (GUIDELINES; the badge carrier 0.8.0 read back 0.299 mm)

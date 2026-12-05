@@ -2,6 +2,15 @@
 
 The minor version is the milestone (see "Milestones" in `DESIGN.md`): 0.4.0 is M4. A patch is a fix within a milestone. Review reports are in `docs/reviews/`.
 
+## 0.18.0 (5 Dec 2026)
+
+Refuse 6-layer boards under JLCPCB Economic assembly (`fab/jlcpcb-6layer-1.6mm.toml`, `src/fab.rs`, `src/check.rs`), from am3356-sbc 0.2.0 (`aa368a7`), which combined `layers = 6` with `[assembly] service = "economic"` while JLCPCB Standard PCB and Economic PCBA only go up to 4 layers (6-layer boards require Advanced PCB/PCBA). A new MINOR because a 6-layer Economic board that previously passed `pcb check` with a `spec-unchecked` warning now fails `spec`. No schemas or `pcb release` outputs change; a project on `"0.17"` moves its `[project] pcb` pin to `"0.18"`.
+
+- **6-layer Economic assembly refusal (`fab/jlcpcb-6layer-1.6mm.toml`, `src/fab.rs`, `src/check.rs`):** removed `economic_rules_read = false`, added `[[economic_refuses]]` for `layers = 6` (checked on JLCPCB order page, 5 Dec 2026), and added `Fab::economic_layer_refusal` so layer-only refusals fire in `pcb check` even when `[finish]` is omitted.
+- **Guidelines and docs (`GUIDELINES.md`, `README.md`, `docs/codes.md`):** documented that JLCPCB Standard PCB and Economic PCBA only go up to 4 layers and 6-layer boards require Advanced PCB/PCBA.
+- **Examples:** `examples/usb-buck` and `examples/rp2040-dev` pin `"0.18"`, and their `layout` gates were passed again with it.
+- **Tests:** unit test `six_layer_refuses_economic_assembly` in `src/fab.rs` and integration case `0.18.0 spec_6layer_economic` in `tests/cases/release_cases.py` (refused with and without `[finish]`, no `spec-unchecked` warning, accepted with `service = "standard"`).
+
 ## 0.17.0 (5 Dec 2026)
 
 Octilinear (0° / 45° / 90°) track straightening (`pcb tidy`, `src/tidy.rs`, `schemas/tidy.json`) and board `min_hole_clearance` enforcement for pad drill holes, from am3356-sbc 0.2.0 (`9fc7192`), which had 522 unlocked off-45° segments (1,188 mm) left by Freerouting's any-angle pull-tight pass and line-of-sight repair. A new MINOR: one new command and JSON schema (`schemas/tidy.json`, `pcb/tidy/1`). Nothing in `pcb check` or `pcb release` changes; a project on `"0.16"` moves its `[project] pcb` pin to `"0.17"`.
