@@ -1,0 +1,59 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "urn:pcb:fab",
+ "title": "pcb fab output",
+ "allOf": [
+  {
+   "$ref": "urn:pcb:envelope"
+  }
+ ],
+ "properties": {
+  "schema": {
+   "const": "pcb/fab/1"
+  }
+ },
+ "if": {
+  "properties": {
+   "outcome": {
+    "enum": [
+     "done",
+     "rejected"
+    ]
+   }
+  }
+ },
+ "then": {
+  "properties": {
+   "data": {
+    "type": "object",
+    "required": [
+     "fab",
+     "layers",
+     "checked",
+     "tier",
+     "limits",
+     "extra_limits",
+     "recommended_limits",
+     "diff_gap_mm",
+     "chosen_stackup",
+     "proposals",
+     "layer_impedances",
+     "tier_notes",
+     "dru_conflicts"
+    ],
+    "properties": {
+     "fab": { "type": "string" },
+     "layers": { "type": "integer", "minimum": 1 },
+     "checked": { "type": "string" },
+     "tier": { "enum": ["free", "extra"] },
+     "diff_gap_mm": { "type": "number" },
+     "chosen_stackup": { "type": ["string", "null"] },
+     "proposals": { "type": "array" },
+     "layer_impedances": { "type": "array" },
+     "tier_notes": { "type": "array" },
+     "dru_conflicts": { "type": "array" }
+    }
+   }
+  }
+ }
+}

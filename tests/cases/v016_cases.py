@@ -337,7 +337,7 @@ os.makedirs(proj_dir, exist_ok=True)
 shutil.copy(b_r1, os.path.join(proj_dir, "b.kicad_pcb"))
 shutil.copy(os.path.splitext(b_r1)[0] + ".kicad_pro", os.path.join(proj_dir, "b.kicad_pro"))
 open(os.path.join(proj_dir, "pcb.toml"), "w").write(
-    'schema = 1\n[project]\nname = "c"\nversion = "0.1.0"\nboard = "b.kicad_pcb"\nlayers = 2\nfab = "jlcpcb-2layer-1.6mm"\npcb = "0.18"\n\n[nets.K]\nclass = "critical"\n[nets.A]\nclass = "critical"\n'
+    'schema = 1\n[project]\nname = "c"\nversion = "0.1.0"\nboard = "b.kicad_pcb"\nlayers = 2\nfab = "jlcpcb-2layer-1.6mm"\npcb = "0.19"\n\n[nets.K]\nclass = "critical"\n[nets.A]\nclass = "critical"\n'
 )
 d_crit1 = run("shove", os.path.join(proj_dir, "b.kicad_pcb"), "--net", "A", "--project", proj_dir, "--dry-run")
 d_crit2 = run("shove", os.path.join(proj_dir, "b.kicad_pcb"), "--drag-track", "u-k", "--to", "15,4.5", "--unlock", "--project", proj_dir, "--dry-run")
@@ -387,7 +387,7 @@ os.makedirs(crit_shove, exist_ok=True)
 shutil.copy(b_shove, os.path.join(crit_shove, "b.kicad_pcb"))
 shutil.copy(os.path.splitext(b_shove)[0] + ".kicad_pro", os.path.join(crit_shove, "b.kicad_pro"))
 open(os.path.join(crit_shove, "pcb.toml"), "w").write(
-    'schema = 1\n[project]\nname = "cs"\nversion = "0.1.0"\nboard = "b.kicad_pcb"\nlayers = 2\nfab = "jlcpcb-2layer-1.6mm"\npcb = "0.18"\n\n[nets.B]\nclass = "critical"\n'
+    'schema = 1\n[project]\nname = "cs"\nversion = "0.1.0"\nboard = "b.kicad_pcb"\nlayers = 2\nfab = "jlcpcb-2layer-1.6mm"\npcb = "0.19"\n\n[nets.B]\nclass = "critical"\n'
 )
 d_bn_crit = run("bottleneck", os.path.join(crit_shove, "b.kicad_pcb"), "--net", "A", "--layers", "F.Cu", "--project", crit_shove, "--unlock")
 d_sh_crit = run("shove", os.path.join(crit_shove, "b.kicad_pcb"), "--net", "A", "--layers", "F.Cu", "--project", crit_shove, "--unlock", "--dry-run")

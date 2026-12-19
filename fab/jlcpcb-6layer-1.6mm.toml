@@ -35,3 +35,69 @@ inner_hole_comp_mm = 0.3        # inner copper of another net to a component hol
 [[economic_refuses]]
 when = { layers = 6 }
 why = "JLCPCB Standard PCB and Economic PCBA only go up to 4 layers; 6-layer boards require Advanced PCB/PCBA"
+
+[extra_limits]
+track_mm = 0.09
+gap_mm = 0.09
+via_drill_mm = 0.15
+via_pad_mm = 0.35
+cu_edge_mm = 0.2
+
+[recommended_limits]
+track_mm = 0.15
+gap_mm = 0.15
+via_drill_mm = 0.3
+via_pad_mm = 0.6
+cu_edge_mm = 0.3
+
+[[stackups]]
+id = "JLC06161H-3313"
+default = true
+thickness_mm = 1.6
+plies = [
+  { kind = "copper", thickness_mm = 0.035 },
+  { kind = "prepreg", material = "3313", thickness_mm = 0.0994, er = 4.1 },
+  { kind = "copper", thickness_mm = 0.0152 },
+  { kind = "core", material = "FR4", thickness_mm = 0.55, er = 4.6 },
+  { kind = "copper", thickness_mm = 0.0152 },
+  { kind = "prepreg", material = "2116", thickness_mm = 0.1088, er = 4.16 },
+  { kind = "copper", thickness_mm = 0.0152 },
+  { kind = "core", material = "FR4", thickness_mm = 0.55, er = 4.6 },
+  { kind = "copper", thickness_mm = 0.0152 },
+  { kind = "prepreg", material = "3313", thickness_mm = 0.0994, er = 4.1 },
+  { kind = "copper", thickness_mm = 0.035 },
+]
+
+[[stackups]]
+id = "JLC06161H-7628"
+thickness_mm = 1.6
+plies = [
+  { kind = "copper", thickness_mm = 0.035 },
+  { kind = "prepreg", material = "7628", thickness_mm = 0.2104, er = 4.4 },
+  { kind = "copper", thickness_mm = 0.0152 },
+  { kind = "core", material = "FR4", thickness_mm = 0.4, er = 4.6 },
+  { kind = "copper", thickness_mm = 0.0152 },
+  { kind = "prepreg", material = "7628", thickness_mm = 0.2028, er = 4.4 },
+  { kind = "copper", thickness_mm = 0.0152 },
+  { kind = "core", material = "FR4", thickness_mm = 0.4, er = 4.6 },
+  { kind = "copper", thickness_mm = 0.0152 },
+  { kind = "prepreg", material = "7628", thickness_mm = 0.2104, er = 4.4 },
+  { kind = "copper", thickness_mm = 0.035 },
+]
+
+[[stackups]]
+id = "JLC06161H-1080"
+thickness_mm = 1.6
+plies = [
+  { kind = "copper", thickness_mm = 0.035 },
+  { kind = "prepreg", material = "1080", thickness_mm = 0.0764, er = 3.91 },
+  { kind = "copper", thickness_mm = 0.0152 },
+  { kind = "core", material = "FR4", thickness_mm = 0.55, er = 4.6 },
+  { kind = "copper", thickness_mm = 0.0152 },
+  { kind = "prepreg", material = "7628", thickness_mm = 0.2104, er = 4.4 },
+  { kind = "copper", thickness_mm = 0.0152 },
+  { kind = "core", material = "FR4", thickness_mm = 0.55, er = 4.6 },
+  { kind = "copper", thickness_mm = 0.0152 },
+  { kind = "prepreg", material = "1080", thickness_mm = 0.0764, er = 3.91 },
+  { kind = "copper", thickness_mm = 0.035 },
+]

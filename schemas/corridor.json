@@ -1,0 +1,70 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "urn:pcb:corridor",
+ "title": "pcb corridor output",
+ "allOf": [
+  {
+   "$ref": "urn:pcb:envelope"
+  }
+ ],
+ "properties": {
+  "schema": {
+   "const": "pcb/corridor/1"
+  }
+ },
+ "if": {
+  "properties": {
+   "outcome": {
+    "enum": [
+     "done",
+     "rejected"
+    ]
+   }
+  }
+ },
+ "then": {
+  "properties": {
+   "data": {
+    "type": "object",
+    "required": [
+     "layer",
+     "from",
+     "to",
+     "cut_length_mm",
+     "nets",
+     "count",
+     "width_mm",
+     "gap_mm",
+     "clearance_mm",
+     "available_mm",
+     "required_mm",
+     "deficit_mm",
+     "fits",
+     "flanks"
+    ],
+    "properties": {
+     "layer": { "type": "string" },
+     "from": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "number" } },
+     "to": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "number" } },
+     "cut_length_mm": { "type": "number" },
+     "nets": { "type": "array", "items": { "type": "string" } },
+     "count": { "type": "integer", "minimum": 1 },
+     "width_mm": { "type": "number" },
+     "gap_mm": { "type": "number" },
+     "clearance_mm": { "type": "number" },
+     "available_mm": { "type": "number" },
+     "required_mm": { "type": "number" },
+     "deficit_mm": { "type": "number" },
+     "fits": { "type": "boolean" },
+     "flanks": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "required": ["side", "kind", "net", "at", "offset_mm"]
+      }
+     }
+    }
+   }
+  }
+ }
+}

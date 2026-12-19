@@ -1,0 +1,54 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "urn:pcb:place-audit",
+ "title": "pcb place-audit output",
+ "allOf": [
+  {
+   "$ref": "urn:pcb:envelope"
+  }
+ ],
+ "properties": {
+  "schema": {
+   "const": "pcb/place-audit/1"
+  }
+ },
+ "if": {
+  "properties": {
+   "outcome": {
+    "enum": [
+     "done",
+     "rejected"
+    ]
+   }
+  }
+ },
+ "then": {
+  "properties": {
+   "data": {
+    "type": "object",
+    "required": [
+     "rules",
+     "ics",
+     "summary"
+    ],
+    "properties": {
+     "rules": {
+      "type": "object",
+      "required": ["track_mm", "clearance_mm", "via_mm", "edge_mm"]
+     },
+     "ics": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "required": ["ic", "pin_count", "pin_sides", "pins", "parts", "ground_via_sites", "pairs", "blocked_fronts", "ties"]
+      }
+     },
+     "summary": {
+      "type": "object",
+      "required": ["ics_audited", "wrong_orientation", "unreachable_gnd_vias", "blocked_fronts", "stretched_ties", "off_path_shunts"]
+     }
+    }
+   }
+  }
+ }
+}

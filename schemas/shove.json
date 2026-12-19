@@ -87,7 +87,8 @@
         "shoved_nets": { "type": "array", "items": { "type": "string" } },
         "blocked_at": { "type": ["array", "null"], "minItems": 2, "maxItems": 2, "items": { "type": "number" } },
         "blockers": { "type": "array", "items": { "type": "object", "required": ["kind", "net", "layer", "locked", "critical", "at"] } },
-        "done": { "type": "array", "items": { "type": "string" } }
+        "done": { "type": "array", "items": { "type": "string" } },
+        "pad_escape_impossible": { "type": "boolean" }
        }
       }
      },

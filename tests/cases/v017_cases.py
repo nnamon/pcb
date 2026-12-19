@@ -254,7 +254,7 @@ write_board(b_prot, ["A", "B", "C", "D"], [
     seg("D", "F.Cu", 28, 3, 30.5, 4.2, 0.2, uuid="u-pd"),  # loose dangling end at (30.5, 4.2)
 ])
 open(os.path.join(proj_dir, "pcb.toml"), "w").write(
-    'schema = 1\n[project]\nname = "tp"\nversion = "0.1.0"\nboard = "b.kicad_pcb"\nlayers = 2\nfab = "jlcpcb-2layer-1.6mm"\npcb = "0.18"\n\n[nets.B]\nclass = "critical"\n'
+    'schema = 1\n[project]\nname = "tp"\nversion = "0.1.0"\nboard = "b.kicad_pcb"\nlayers = 2\nfab = "jlcpcb-2layer-1.6mm"\npcb = "0.19"\n\n[nets.B]\nclass = "critical"\n'
 )
 d_p1 = run("tidy", b_prot, "--project", proj_dir, "--dry-run")
 d_p2 = run("tidy", b_prot, "--project", proj_dir, "--unlock", "--dry-run")

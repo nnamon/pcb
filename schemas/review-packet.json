@@ -1,0 +1,56 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "urn:pcb:review-packet",
+ "title": "pcb review-packet output",
+ "allOf": [
+  {
+   "$ref": "urn:pcb:envelope"
+  }
+ ],
+ "properties": {
+  "schema": {
+   "const": "pcb/review-packet/1"
+  }
+ },
+ "if": {
+  "properties": {
+   "outcome": {
+    "enum": [
+     "done",
+     "rejected"
+    ]
+   }
+  }
+ },
+ "then": {
+  "properties": {
+   "data": {
+    "type": "object",
+    "required": [
+     "project",
+     "version",
+     "total_components",
+     "review_worthy",
+     "shown",
+     "more",
+     "parts"
+    ],
+    "properties": {
+     "project": { "type": "string" },
+     "version": { "type": "string" },
+     "total_components": { "type": "integer", "minimum": 0 },
+     "review_worthy": { "type": "integer", "minimum": 0 },
+     "shown": { "type": "integer", "minimum": 0 },
+     "more": { "type": "integer", "minimum": 0 },
+     "parts": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "required": ["reference", "value", "footprint", "dnp", "pin_count", "pad_count", "pins", "pad_numbers", "pin_pad_mismatches"]
+      }
+     }
+    }
+   }
+  }
+ }
+}

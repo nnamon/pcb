@@ -307,10 +307,10 @@ Checks 1, 5, 17, 18 and 20, and the rest of check 4, are a person's or a reviewe
 
 | Stage | Commands |
 | --- | --- |
-| Start | `pcb new`; `pcb init BOARD`; `pcb doctor` |
-| Parts and circuit | `pcb search WORDS`, `pcb symbol [CODES]`, `pcb parts`, `pcb sync` |
-| Layout | `pcb place [--suggest]`, `pcb route BOARD`, `pcb bottleneck BOARD` (cut-capacity diagnosis of open nets), `pcb shove BOARD` (push-and-shove routing, track/via dragging and gap opening), `pcb tidy BOARD` (straightens off-45° tracks into clean 0°/45°/90° routing), `pcb edit BOARD`, `pcb tune` (brings `[[length]]` members into their window), `pcb zone`, `pcb paste`, `pcb art` |
-| Checks | `pcb check [--fab]`, `pcb quality`, `pcb length` (each `[[length]]` member's routed length pad to pad, via barrels counted) |
+| Start | `pcb new`; `pcb init BOARD`; `pcb doctor`; `pcb fab` (published JLCPCB stackups, closed-form impedance widths, tiered limits, `--write-stackup` and `--write-dru`) |
+| Parts and circuit | `pcb search WORDS`, `pcb symbol [CODES]`, `pcb sch pins\|check\|build` (declarative JSON schematic planner and KiCad 10 `.kicad_sch` builder), `pcb sim run\|loopgain\|sweep\|measure` (`ngspice` harness with convergence retry ladder and Tian loop-gain), `pcb parts`, `pcb sync` |
+| Layout | `pcb place [--suggest]`, `pcb place-audit BOARD` (pin-centred placement audit, dual-order pre-routing witness and weighted group placement search), `pcb corridor BOARD` (cross-section channel clearance probe), `pcb route BOARD`, `pcb bottleneck BOARD` (cut-capacity diagnosis of open nets), `pcb shove BOARD` (push-and-shove routing with `--min-width` pad neck-down, track/via dragging and gap opening), `pcb tidy BOARD` (straightens off-45° tracks into clean 0°/45°/90° routing), `pcb edit BOARD`, `pcb tune` (brings `[[length]]` members into their window), `pcb zone`, `pcb paste`, `pcb art` |
+| Checks | `pcb check [--fab]`, `pcb quality`, `pcb length` (each `[[length]]` member's routed length pad to pad, via barrels counted), `pcb review-packet` (Gate 1/2 datasheet evidence packet and citation-checked finding recorder) |
 | Gates and release | `pcb gate status`, `pcb gate pass NAME`, `pcb release -o DIR`, `pcb compare-gerbers A B` (two Gerber sets compared shape by shape; every difference needs an explanation or the outcome is rejected) |
 | Inspection | `pcb status`; `pcb info BOARD` (the board, one part or one net); `pcb diff A B` (two boards or git revisions as `REV:path`: parts moved, copper per net, zones); `pcb render BOARD` (a PNG with nets labelled, or `--look` for the board as it will look made, in the `[finish]` colours); `pcb drawing placement` |
 | Import and diagnostics | `pcb import-tscircuit` (a KiCad board from a tscircuit circuit JSON); `pcb roundtrip` (a check that pcb's KiCad parser writes a board back unchanged) |

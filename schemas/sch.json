@@ -1,0 +1,54 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "urn:pcb:sch",
+ "title": "pcb sch output",
+ "allOf": [
+  {
+   "$ref": "urn:pcb:envelope"
+  }
+ ],
+ "properties": {
+  "schema": {
+   "const": "pcb/sch/1"
+  }
+ },
+ "if": {
+  "properties": {
+   "outcome": {
+    "enum": [
+     "done",
+     "rejected"
+    ]
+   }
+  }
+ },
+ "then": {
+  "properties": {
+   "data": {
+    "type": "object",
+    "oneOf": [
+     {
+      "required": ["action", "symbols"],
+      "properties": {
+       "action": { "const": "pins" },
+       "symbols": { "type": "array" }
+      }
+     },
+     {
+      "required": ["clean", "paper", "part_count", "net_count", "blocks", "findings", "advice", "nets"],
+      "properties": {
+       "clean": { "type": "boolean" },
+       "paper": { "type": "string" },
+       "part_count": { "type": "integer", "minimum": 0 },
+       "net_count": { "type": "integer", "minimum": 0 },
+       "blocks": { "type": "array" },
+       "findings": { "type": "array" },
+       "advice": { "type": "array" },
+       "nets": { "type": "object" }
+      }
+     }
+    ]
+   }
+  }
+ }
+}

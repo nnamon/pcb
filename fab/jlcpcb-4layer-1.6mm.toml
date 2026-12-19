@@ -46,3 +46,70 @@ why = "Economic assembly takes ENIG on green boards only"
 when = { layers = 2, mask = "black" }
 unless_copper = ["hasl", "hasl-lead-free"]
 why = "Economic assembly takes black 2-layer boards with HASL only"
+
+[extra_limits]
+track_mm = 0.09
+gap_mm = 0.09
+via_drill_mm = 0.15
+via_pad_mm = 0.35
+cu_edge_mm = 0.2
+
+[recommended_limits]
+track_mm = 0.15
+gap_mm = 0.15
+via_drill_mm = 0.3
+via_pad_mm = 0.6
+cu_edge_mm = 0.3
+
+[[stackups]]
+id = "JLC04161H-7628"
+default = true
+thickness_mm = 1.6
+plies = [
+  { kind = "copper", thickness_mm = 0.035 },
+  { kind = "prepreg", material = "7628", thickness_mm = 0.2104, er = 4.4 },
+  { kind = "copper", thickness_mm = 0.0152 },
+  { kind = "core", material = "FR4", thickness_mm = 1.065, er = 4.6 },
+  { kind = "copper", thickness_mm = 0.0152 },
+  { kind = "prepreg", material = "7628", thickness_mm = 0.2104, er = 4.4 },
+  { kind = "copper", thickness_mm = 0.035 },
+]
+
+[[stackups]]
+id = "JLC04161H-3313"
+thickness_mm = 1.6
+plies = [
+  { kind = "copper", thickness_mm = 0.035 },
+  { kind = "prepreg", material = "3313", thickness_mm = 0.0994, er = 4.1 },
+  { kind = "copper", thickness_mm = 0.0152 },
+  { kind = "core", material = "FR4", thickness_mm = 1.265, er = 4.6 },
+  { kind = "copper", thickness_mm = 0.0152 },
+  { kind = "prepreg", material = "3313", thickness_mm = 0.0994, er = 4.1 },
+  { kind = "copper", thickness_mm = 0.035 },
+]
+
+[[stackups]]
+id = "JLC04161H-2116"
+thickness_mm = 1.6
+plies = [
+  { kind = "copper", thickness_mm = 0.035 },
+  { kind = "prepreg", material = "2116", thickness_mm = 0.1164, er = 4.16 },
+  { kind = "copper", thickness_mm = 0.0152 },
+  { kind = "core", material = "FR4", thickness_mm = 1.265, er = 4.6 },
+  { kind = "copper", thickness_mm = 0.0152 },
+  { kind = "prepreg", material = "2116", thickness_mm = 0.1164, er = 4.16 },
+  { kind = "copper", thickness_mm = 0.035 },
+]
+
+[[stackups]]
+id = "JLC04161H-1080"
+thickness_mm = 1.6
+plies = [
+  { kind = "copper", thickness_mm = 0.035 },
+  { kind = "prepreg", material = "1080", thickness_mm = 0.0764, er = 3.91 },
+  { kind = "copper", thickness_mm = 0.0152 },
+  { kind = "core", material = "FR4", thickness_mm = 1.265, er = 4.6 },
+  { kind = "copper", thickness_mm = 0.0152 },
+  { kind = "prepreg", material = "1080", thickness_mm = 0.0764, er = 3.91 },
+  { kind = "copper", thickness_mm = 0.035 },
+]

@@ -1,0 +1,58 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "urn:pcb:sim",
+ "title": "pcb sim output",
+ "allOf": [
+  {
+   "$ref": "urn:pcb:envelope"
+  }
+ ],
+ "properties": {
+  "schema": {
+   "const": "pcb/sim/1"
+  }
+ },
+ "if": {
+  "properties": {
+   "outcome": {
+    "enum": [
+     "done",
+     "rejected"
+    ]
+   }
+  }
+ },
+ "then": {
+  "properties": {
+   "data": {
+    "type": "object",
+    "oneOf": [
+     {
+      "required": ["analysis", "retries", "signals", "measures"],
+      "properties": {
+       "analysis": { "type": "string" },
+       "retries": { "type": "array" },
+       "signals": { "type": "object" },
+       "measures": { "type": "object" }
+      }
+     },
+     {
+      "required": ["break_nodes", "analysis"],
+      "properties": {
+       "break_nodes": { "type": "array", "minItems": 2, "maxItems": 2 },
+       "analysis": { "type": "string" }
+      }
+     },
+     {
+      "required": ["param", "analysis", "rows"],
+      "properties": {
+       "param": { "type": "string" },
+       "analysis": { "type": "string" },
+       "rows": { "type": "array" }
+      }
+     }
+    ]
+   }
+  }
+ }
+}
