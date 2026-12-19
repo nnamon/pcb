@@ -2799,6 +2799,7 @@ mod tests {
                 max_shove_mm: 2.0,
                 max_shoved_nets: 6,
                 unlock: false,
+                min_width_mm: None,
                 stats: ShoveStats::default(),
             };
             let mut routed = vec![RoutedNet {
@@ -2812,6 +2813,7 @@ mod tests {
                 done: vec![],
                 blocked_at: None,
                 blockers: vec![],
+                pad_escape_impossible: false,
             }];
             let mut blocked = vec!["A".to_string()];
             negotiate_blocked(&mut sh, &mut routed, &mut blocked, &net_widths, Some(0.15));
@@ -2856,6 +2858,7 @@ mod tests {
             max_shove_mm: 2.0,
             max_shoved_nets: 6,
             unlock: false,
+            min_width_mm: None,
             stats: ShoveStats::default(),
         };
         let mut routed = vec![RoutedNet {
@@ -2869,6 +2872,7 @@ mod tests {
             done: vec![],
             blocked_at: None,
             blockers: vec![],
+            pad_escape_impossible: false,
         }];
         let mut blocked = vec!["A".to_string()];
         negotiate_blocked(&mut sh, &mut routed, &mut blocked, &net_widths, Some(0.15));
@@ -2898,6 +2902,7 @@ mod tests {
             max_shove_mm: 2.0,
             max_shoved_nets: 6,
             unlock: true,
+            min_width_mm: None,
             stats: ShoveStats::default(),
         };
         let mut routed = vec![RoutedNet {
@@ -2911,6 +2916,7 @@ mod tests {
             done: vec![],
             blocked_at: None,
             blockers: vec![],
+            pad_escape_impossible: false,
         }];
         let mut blocked = vec!["A".to_string()];
         negotiate_blocked(&mut sh, &mut routed, &mut blocked, &net_widths, Some(0.15));

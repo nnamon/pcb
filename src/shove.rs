@@ -112,6 +112,7 @@ pub struct ShoveOpts<'a> {
     pub mode: ShoveMode,
     pub layers: &'a [String],
     pub width_mm: Option<f64>,
+    pub min_width_mm: Option<f64>,
     pub clearance_mm: Option<f64>,
     pub via_mm: Option<f64>,
     pub drill_mm: Option<f64>,
@@ -136,6 +137,8 @@ pub struct RoutedNet {
     pub blocked_at: Option<[f64; 2]>,
     pub blockers: Vec<Blocker>,
     pub done: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pad_escape_impossible: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -340,7 +343,28 @@ impl<'a> Scene<'a> {
         for (fi, f) in b.footprints.iter().enumerate() {
             for (pi, p) in f.pads.iter().enumerate() {
                 let is_npth = p.kind == "np_thru_hole";
-                let sh = if is_npth { Shape::Circle((p.x, p.y), p.drill.map(|d| d.0.max(d.1)).unwrap_or(p.w) / 2.0) } else { pad_shape(p) };
+                // Oval/slotted drills are modelled as capsules along their major axis so tracks and vias keep
+                // accurate clearance around slots without bloating the narrow axis.
+                let slot_geom = p.drill.and_then(|d| {
+                    if (d.0 - d.1).abs() > 1e-4 && d.0 > 0.0 && d.1 > 0.0 {
+                        let r = d.0.min(d.1) / 2.0;
+                        let half = (d.0.max(d.1) - d.0.min(d.1)) / 2.0;
+                        let (lx, ly) = if d.0 >= d.1 { (half, 0.0) } else { (0.0, half) };
+                        let (dx, dy) = crate::board::rotate(lx, ly, p.rot);
+                        Some(((p.x - dx, p.y - dy), (p.x + dx, p.y + dy), r))
+                    } else {
+                        None
+                    }
+                });
+                let sh = if is_npth {
+                    if let Some((a, c, r)) = slot_geom {
+                        Shape::Seg(a, c, r)
+                    } else {
+                        Shape::Circle((p.x, p.y), p.drill.map(|d| d.0.max(d.1)).unwrap_or(p.w) / 2.0)
+                    }
+                } else {
+                    pad_shape(p)
+                };
                 let layers: Vec<usize> = st
                     .layers
                     .iter()
@@ -350,7 +374,14 @@ impl<'a> Scene<'a> {
                     .collect();
                 let bbox = sh.bbox();
                 pads.push(FixedPad { net: p.net.clone(), x: p.x, y: p.y, fp: fi, pad: pi, layers, shape: sh, bbox, is_npth });
-                if let Some(d) = p.drill {
+                if let Some((a, c, r)) = slot_geom {
+                    let span = dist(a, c);
+                    let steps = ((span / (r * 0.5).max(0.05)).ceil() as usize).max(2);
+                    for s in 0..=steps {
+                        let t = s as f64 / steps as f64;
+                        pad_holes.push(((a.0 + (c.0 - a.0) * t, a.1 + (c.1 - a.1) * t), r, p.net.clone()));
+                    }
+                } else if let Some(d) = p.drill {
                     pad_holes.push(((p.x, p.y), d.0.max(d.1) / 2.0, p.net.clone()));
                 }
             }
@@ -2484,6 +2515,7 @@ pub(crate) struct Shover<'a> {
     pub(crate) max_shove_mm: f64,
     pub(crate) max_shoved_nets: usize,
     pub(crate) unlock: bool,
+    pub(crate) min_width_mm: Option<f64>,
     pub(crate) stats: ShoveStats,
 }
 
@@ -3452,6 +3484,7 @@ impl<'a> Shover<'a> {
                 blocked_at: None,
                 blockers: vec![],
                 done: vec!["already connected".into()],
+                pad_escape_impossible: false,
             };
         }
 
@@ -3593,6 +3626,39 @@ impl<'a> Shover<'a> {
                         }
                     }
                 }
+                // Optional pad neck-down fallback when `--min-width` is narrower than nominal width.
+                if !span_ok
+                    && let Some(mw) = self.min_width_mm
+                {
+                    let neck_w = mw.max(0.09);
+                    if neck_w < width - 1e-4 {
+                        let neck_clean = find_island_path(&self.sc, net, &islands[ia], &islands[ib], &self.layers, neck_w, &self.rules, self.unlock, &empty_prot, false, false, 0.05)
+                            .or_else(|| find_island_path(&self.sc, net, &islands[ia], &islands[ib], &self.layers, neck_w, &self.rules, self.unlock, &empty_prot, false, false, 0.025));
+                        if let Some(runs) = neck_clean
+                            && let Ok((ns, nv, sh)) = self.commit_route_with_shove(net, &runs, neck_w)
+                        {
+                            total_segs += ns;
+                            total_vias += nv;
+                            shoved_all.extend(sh);
+                            done.push(format!("routed with neck-down ({neck_w:.3} mm, {ns} seg, {nv} via)"));
+                            span_ok = true;
+                        }
+                        if !span_ok {
+                            for pitch in [0.05, 0.025] {
+                                if let Some(runs) = find_island_path(&self.sc, net, &islands[ia], &islands[ib], &self.layers, neck_w, &self.rules, self.unlock, &empty_prot, true, false, pitch)
+                                    && let Ok((ns, nv, sh)) = self.commit_route_with_shove(net, &runs, neck_w)
+                                {
+                                    total_segs += ns;
+                                    total_vias += nv;
+                                    shoved_all.extend(sh.iter().cloned());
+                                    done.push(format!("routed with neck-down + shove ({neck_w:.3} mm, {ns} seg, {nv} via, shoved {})", sh.len()));
+                                    span_ok = true;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
                 if !span_ok {
                     // If fixed barriers prevented A* from finding any movable-only path, run a diagnostic pass
                     // across fixed barriers so blocked_at and blockers name what stopped the route.
@@ -3625,7 +3691,23 @@ impl<'a> Shover<'a> {
             }
         }
 
-        let after_islands = self.sc.islands(net).len();
+        let after_islands_vec = self.sc.islands(net);
+        let after_islands = after_islands_vec.len();
+        let pad_escape_impossible = if after_islands > 1 {
+            let dirs: [P; 8] = [(0.2, 0.0), (-0.2, 0.0), (0.0, 0.2), (0.0, -0.2), (0.15, 0.15), (0.15, -0.15), (-0.15, 0.15), (-0.15, -0.15)];
+            after_islands_vec.iter().any(|isl| {
+                !isl.anchors.is_empty()
+                    && isl.anchors.iter().all(|an| {
+                        an.layers.iter().filter(|l| self.layers.contains(l)).all(|&l| {
+                            dirs.iter().all(|&(dx, dy)| {
+                                !self.sc.track_hits(an.p, (an.p.0 + dx, an.p.1 + dy), width / 2.0, l, &[net], self.rules.clearance_mm, self.rules.edge_mm, &[]).is_empty()
+                            })
+                        })
+                    })
+            })
+        } else {
+            false
+        };
         RoutedNet {
             net: net.to_string(),
             connected: after_islands <= 1,
@@ -3637,6 +3719,7 @@ impl<'a> Shover<'a> {
             blocked_at,
             blockers,
             done,
+            pad_escape_impossible,
         }
     }
 
@@ -4093,6 +4176,12 @@ pub fn run(board_path: &str, opts: &ShoveOpts, ops_out: Option<&str>, out: &str,
     let rules = effective_rules(Path::new(board_path), opts.clearance_mm, opts.via_mm, opts.drill_mm);
     validate_numeric_opts(opts.width_mm, opts.clearance_mm, opts.via_mm, opts.drill_mm, opts.max_shove_mm, &rules)?;
 
+    if let Some(mw) = opts.min_width_mm
+        && (!mw.is_finite() || mw <= 0.0)
+    {
+        return Err(refused("usage", "--min-width must be a positive number"));
+    }
+
     let mut sc = Scene::build(&b, &st, opts.critical_nets);
     sc.attach_dru_courtyards(Path::new(board_path));
     let mut shover = Shover {
@@ -4102,6 +4191,7 @@ pub fn run(board_path: &str, opts: &ShoveOpts, ops_out: Option<&str>, out: &str,
         max_shove_mm: opts.max_shove_mm,
         max_shoved_nets: opts.max_shoved_nets,
         unlock: opts.unlock,
+        min_width_mm: opts.min_width_mm,
         stats: ShoveStats::default(),
     };
 
@@ -4314,7 +4404,7 @@ mod tests {
         let b = test_board(&extra);
         let st = length::stack(&b);
         let crit = BTreeSet::new();
-        let mut sh = Shover { sc: Scene::build(&b, &st, &crit), rules: default_rules(), layers: vec![0], max_shove_mm: 2.0, max_shoved_nets: 6, unlock: false, stats: ShoveStats::default() };
+        let mut sh = Shover { sc: Scene::build(&b, &st, &crit), rules: default_rules(), layers: vec![0], max_shove_mm: 2.0, max_shoved_nets: 6, unlock: false, min_width_mm: None, stats: ShoveStats::default() };
         // Drag track B down by +0.65 mm; must cascade into C and D.
         assert!(sh.drag_track("u-b", (15.0, 9.65)).unwrap());
         let stats = sh.stats.to_report();
@@ -4342,7 +4432,7 @@ mod tests {
         let b = test_board(&extra);
         let st = length::stack(&b);
         let crit = BTreeSet::new();
-        let mut sh = Shover { sc: Scene::build(&b, &st, &crit), rules: default_rules(), layers: vec![0], max_shove_mm: 2.0, max_shoved_nets: 6, unlock: false, stats: ShoveStats::default() };
+        let mut sh = Shover { sc: Scene::build(&b, &st, &crit), rules: default_rules(), layers: vec![0], max_shove_mm: 2.0, max_shoved_nets: 6, unlock: false, min_width_mm: None, stats: ShoveStats::default() };
         // Route A straight along y = 10 through the via of B at (12, 10).
         let res = sh.route_net("A", 0.2, &[Waypoint { x: 4.0, y: 10.0, layer: "F.Cu".into() }, Waypoint { x: 20.0, y: 10.0, layer: "F.Cu".into() }]);
         assert!(res.connected, "expected A connected: {res:?}");
@@ -4370,7 +4460,7 @@ mod tests {
         let b = test_board(&extra);
         let st = length::stack(&b);
         let crit = BTreeSet::new();
-        let mut sh = Shover { sc: Scene::build(&b, &st, &crit), rules: default_rules(), layers: vec![0], max_shove_mm: 2.0, max_shoved_nets: 6, unlock: false, stats: ShoveStats::default() };
+        let mut sh = Shover { sc: Scene::build(&b, &st, &crit), rules: default_rules(), layers: vec![0], max_shove_mm: 2.0, max_shoved_nets: 6, unlock: false, min_width_mm: None, stats: ShoveStats::default() };
         assert!(sh.open_gap((15.0, 10.0), "F.Cu", 0.8, "y").unwrap());
         // Verify clear opening >= 0.8 mm at (15, 10)
         for t in sh.sc.tracks.iter().filter(|t| t.alive && t.layer == 0) {
@@ -4391,12 +4481,12 @@ mod tests {
         let b = test_board(&extra);
         let st = length::stack(&b);
         let crit = BTreeSet::new();
-        let mut sh = Shover { sc: Scene::build(&b, &st, &crit), rules: default_rules(), layers: vec![0], max_shove_mm: 2.0, max_shoved_nets: 6, unlock: false, stats: ShoveStats::default() };
+        let mut sh = Shover { sc: Scene::build(&b, &st, &crit), rules: default_rules(), layers: vec![0], max_shove_mm: 2.0, max_shoved_nets: 6, unlock: false, min_width_mm: None, stats: ShoveStats::default() };
         let err = sh.drag_track("u-b", (15.0, 11.0)).unwrap_err();
         assert_eq!(err.downcast_ref::<crate::contract::CodedError>().unwrap().code, "edit-locked");
 
         let crit_b: BTreeSet<String> = ["B".to_string()].into();
-        let mut sh2 = Shover { sc: Scene::build(&b, &st, &crit_b), rules: default_rules(), layers: vec![0], max_shove_mm: 2.0, max_shoved_nets: 6, unlock: true, stats: ShoveStats::default() };
+        let mut sh2 = Shover { sc: Scene::build(&b, &st, &crit_b), rules: default_rules(), layers: vec![0], max_shove_mm: 2.0, max_shoved_nets: 6, unlock: true, min_width_mm: None, stats: ShoveStats::default() };
         let err2 = sh2.drag_track("u-b", (15.0, 11.0)).unwrap_err();
         assert_eq!(err2.downcast_ref::<crate::contract::CodedError>().unwrap().code, "critical-net");
     }
@@ -4415,7 +4505,7 @@ mod tests {
         let b = test_board(&extra);
         let st = length::stack(&b);
         let crit = BTreeSet::new();
-        let mut sh = Shover { sc: Scene::build(&b, &st, &crit), rules: default_rules(), layers: vec![0, 1], max_shove_mm: 2.0, max_shoved_nets: 6, unlock: false, stats: ShoveStats::default() };
+        let mut sh = Shover { sc: Scene::build(&b, &st, &crit), rules: default_rules(), layers: vec![0, 1], max_shove_mm: 2.0, max_shoved_nets: 6, unlock: false, min_width_mm: None, stats: ShoveStats::default() };
         let res = sh.route_net("A", 0.2, &[Waypoint { x: 4.0, y: 10.0, layer: "F.Cu".into() }, Waypoint { x: 26.0, y: 10.0, layer: "F.Cu".into() }]);
         assert!(res.connected, "expected A connected via B layer-hop: {res:?}");
         assert_eq!(sh.sc.islands("A").len(), 1);
@@ -4453,7 +4543,7 @@ mod tests {
         let b = test_board(&extra);
         let st = length::stack(&b);
         let crit = BTreeSet::new();
-        let mut sh = Shover { sc: Scene::build(&b, &st, &crit), rules: default_rules(), layers: vec![0], max_shove_mm: 2.0, max_shoved_nets: 6, unlock: false, stats: ShoveStats::default() };
+        let mut sh = Shover { sc: Scene::build(&b, &st, &crit), rules: default_rules(), layers: vec![0], max_shove_mm: 2.0, max_shoved_nets: 6, unlock: false, min_width_mm: None, stats: ShoveStats::default() };
         assert!(!sh.drag_track("u-btrunk", (15.0, 11.0)).unwrap(), "trunk with interior T-branch must not detach");
         assert_eq!(sh.sc.islands("B").len(), 1);
     }
@@ -4468,7 +4558,7 @@ mod tests {
         let b = test_board(&extra);
         let st = length::stack(&b);
         let crit = BTreeSet::new();
-        let mut sh = Shover { sc: Scene::build(&b, &st, &crit), rules: default_rules(), layers: vec![0], max_shove_mm: 2.0, max_shoved_nets: 6, unlock: false, stats: ShoveStats::default() };
+        let mut sh = Shover { sc: Scene::build(&b, &st, &crit), rules: default_rules(), layers: vec![0], max_shove_mm: 2.0, max_shoved_nets: 6, unlock: false, min_width_mm: None, stats: ShoveStats::default() };
         let res = sh.route_net("A", 0.2, &[Waypoint { x: 26.0, y: 10.0, layer: "F.Cu".into() }, Waypoint { x: 4.0, y: 10.0, layer: "F.Cu".into() }]);
         assert!(res.connected);
         assert_eq!(res.segments_added, 1, "reversed waypoints must produce 1 direct segment, not triple back");

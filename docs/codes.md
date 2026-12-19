@@ -56,6 +56,7 @@ Every `pcb` error and warning carries one of these codes (see `src/contract.rs` 
 | `network` | failed | `pcb parts --live` could not reach EasyEDA or JLCPCB, or the reply was not a part | Retry; check the LCSC code |
 | `pdf` | failed | `pcb drawing` could not write the PDF | Report it with the SVG sheets |
 | `kicad-cli` | failed | kicad-cli could not export the schematic's netlist or run its ERC | Open the schematic in KiCad 10 and check it loads |
+| `ngspice` | failed | `pcb sim`: ngspice was not found, failed to converge after the retry ladder, or produced no waveform output | Install ngspice (or set `PCB_NGSPICE`) and check the SPICE deck |
 | `sync` | failed | `pcb sync`'s own read-back of the board it wrote found a pad on the wrong net (pcb's bug) | Report it with the board and netlist |
 
 ## Warnings
@@ -120,3 +121,7 @@ Every `pcb` error and warning carries one of these codes (see `src/contract.rs` 
 | `tune-incomplete` | tune | Members still outside their window after every change `pcb tune` tries; the message names them. Each member's `done` says what was tried. From 0.13.1 the outcome is then `rejected` and the result goes to `<board>.rejected.kicad_pcb`, so the board is untouched. With `--ops-out` the outcome is `rejected` too, and the operations file is still written with the changes found; no board is written. Give it room (move what blocks it), widen `[length.tune] max_bump_mm`, or route it by hand |
 | `tune-locked` | tune | Members' tracks are locked, and `pcb tune` changed none of them. `--unlock` lets it; what replaces a locked track or via is locked too |
 | `shove-blocked` | shove | One or more requested nets, drags or gap openings could not clear fixed barriers or locked copper within `--max-shove-mm` and `--max-shoved-nets`; `data.blocked` and each net's `blockers` name what stopped it. Run `pcb bottleneck` to inspect the cut, raise `--max-shove-mm`, pass `--unlock`, or open room on another layer |
+| `place-orientation` | place-audit | One or more small parts have their ground pad closer to the IC pin than their signal or supply pad; rotate 180 degrees |
+| `gnd-via-blocked` | place-audit | One or more small-part ground pads have no legal through-via site within `--via-search` mm; open room beside the ground pad |
+| `fanout-blocked` | place-audit | One or more escaping IC signal pins have no clear 0 or +/-45 degree channel for `--front` mm; shift blocking passives |
+| `dru-conflict` | fab | One or more user rules in `.kicad_dru` specify a minimum looser than the chosen fab tier's floor |

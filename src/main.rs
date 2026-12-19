@@ -6,6 +6,7 @@ mod check;
 mod circuit;
 mod contract;
 mod copper;
+mod corridor;
 mod diff;
 mod drawing;
 mod doctor;
@@ -25,16 +26,21 @@ mod netlist;
 mod parts;
 mod paste;
 mod place;
+mod place_audit;
 mod project;
 mod quality;
 mod release;
+mod review_packet;
 mod import_tscircuit;
 mod render;
 mod route;
 mod scaffold;
+mod sch;
 mod pathfinder;
 mod sexpr;
 mod shove;
+mod sim;
+mod stackup;
 mod stamp;
 mod symbol;
 mod sync;
@@ -428,6 +434,9 @@ enum Cmd {
         /// Override route track width in mm
         #[arg(long)]
         width: Option<f64>,
+        /// Minimum neck-down track width in mm when nominal width cannot exit a fine-pitch pad
+        #[arg(long)]
+        min_width: Option<f64>,
         /// Override copper clearance in mm
         #[arg(long)]
         clearance: Option<f64>,
@@ -653,6 +662,225 @@ enum Cmd {
         #[arg(long, short)]
         out: String,
     },
+    /// Pin-centred placement audit, dual-order pre-routing witness, and weighted joint group placement search.
+    PlaceAudit {
+        board: String,
+        /// Target IC reference (default: audit all footprints with more than 4 pads).
+        #[arg(long)]
+        ic: Option<String>,
+        /// Ground net name.
+        #[arg(long, default_value = "GND")]
+        ground: String,
+        /// Escape front corridor length in mm.
+        #[arg(long, default_value_t = 2.0)]
+        front: f64,
+        /// Maximum distance in mm to search for a legal ground via site beside each ground pad.
+        #[arg(long, default_value_t = 1.2)]
+        via_search: f64,
+        /// Override track width in mm.
+        #[arg(long)]
+        track: Option<f64>,
+        /// Override clearance in mm.
+        #[arg(long)]
+        clear: Option<f64>,
+        /// Override via pad diameter in mm.
+        #[arg(long)]
+        via: Option<f64>,
+        /// Override board-edge clearance in mm.
+        #[arg(long)]
+        edge: Option<f64>,
+        /// Ordered RF/filter chain: IC.PIN,PART1,PART2,...,PORT_NET.
+        #[arg(long, value_delimiter = ',')]
+        chain: Vec<String>,
+        /// Track width in mm through the RF chain (required with --chain).
+        #[arg(long)]
+        rf_track: Option<f64>,
+        /// Vendor-mandated pad-to-pin ties: PART:NET=IC.PIN (repeatable).
+        #[arg(long = "tie")]
+        ties: Vec<String>,
+        /// Run dual-order pre-routing witness (F.Cu local MST + 2-layer escapes).
+        #[arg(long)]
+        route_check: bool,
+        /// Nets that must escape to the edge even though they touch a small part.
+        #[arg(long, value_delimiter = ',')]
+        escape: Vec<String>,
+        /// Nets skipped for edge-escape checks.
+        #[arg(long, value_delimiter = ',')]
+        no_escape: Vec<String>,
+        /// Joint group placement specs: REF:PIN[@WEIGHT][+PIN[@WEIGHT]] (repeatable).
+        #[arg(long = "group")]
+        group: Vec<String>,
+        /// Extra parts lifted off the board during --group search.
+        #[arg(long, value_delimiter = ',')]
+        lift: Vec<String>,
+        /// Search radius in mm for --group.
+        #[arg(long, default_value_t = 2.0)]
+        radius: f64,
+        /// Grid step in mm for --group.
+        #[arg(long, default_value_t = 0.15)]
+        step: f64,
+        /// Maximum placement orders tried by --group.
+        #[arg(long, default_value_t = 6)]
+        max_orders: usize,
+        /// Number of top candidates returned by --group.
+        #[arg(long, default_value_t = 3)]
+        top: usize,
+    },
+    /// Measure clear channel width along a straight cross-section cut for single tracks, differential pairs or buses.
+    Corridor {
+        board: String,
+        /// Start point "x,y" in mm (KiCad coordinates).
+        #[arg(long)]
+        from: String,
+        /// End point "x,y" in mm (KiCad coordinates).
+        #[arg(long)]
+        to: String,
+        /// Copper layer to probe (e.g. F.Cu, In2.Cu).
+        #[arg(long)]
+        layer: String,
+        /// Target net or comma-separated nets (2 nets = differential pair).
+        #[arg(long, value_delimiter = ',')]
+        nets: Vec<String>,
+        /// Trace width in mm (default: board minimum).
+        #[arg(long)]
+        width: Option<f64>,
+        /// Pair/bus spacing between adjacent nets in mm (default: clearance).
+        #[arg(long)]
+        gap: Option<f64>,
+        /// Outer clearance to flanking obstacles in mm (default: board minimum).
+        #[arg(long)]
+        clearance: Option<f64>,
+    },
+    /// Fab capabilities, tiered limits (free/extra/recommended), published JLCPCB stackups with closed-form impedance
+    /// widths, KiCad stackup writing, and managed `.kicad_dru` synchronization.
+    Fab {
+        /// Fab process name (e.g. jlcpcb-4layer-1.6mm). Omit when passing --project.
+        #[arg(long)]
+        fab: Option<String>,
+        /// pcb.toml, or the folder holding it.
+        #[arg(long)]
+        project: Option<String>,
+        /// Fab pricing tier: free or extra.
+        #[arg(long, default_value = "free")]
+        tier: String,
+        /// Target single-ended impedance(s) in ohms (comma-separated, default 50).
+        #[arg(long, value_delimiter = ',')]
+        z0: Vec<f64>,
+        /// Target differential impedance(s) in ohms (comma-separated, default 90,100).
+        #[arg(long, value_delimiter = ',')]
+        zdiff: Vec<f64>,
+        /// Differential pair gap in mm (default: fab gap minimum).
+        #[arg(long)]
+        diff_gap: Option<f64>,
+        /// Pick a specific stackup id (e.g. JLC04161H-3313).
+        #[arg(long)]
+        stackup: Option<String>,
+        /// Write the selected stackup into the project's .kicad_pcb through the DRC gate.
+        #[arg(long)]
+        write_stackup: bool,
+        /// Check managed .kicad_dru conflicts without writing.
+        #[arg(long)]
+        dru: bool,
+        /// Merge the managed fab profile section into <board>.kicad_dru, preserving user rules.
+        #[arg(long)]
+        write_dru: bool,
+        #[arg(long, default_value = "pcb_work/fab")]
+        work: String,
+    },
+    /// Declarative JSON schematic capture: inspect symbol pins (`pins`), verify a plan offline (`check`), or emit a
+    /// KiCad 10 `.kicad_sch` with ERC read-back (`build`).
+    Sch {
+        /// Action: pins, check, or build.
+        action: String,
+        /// Library path (for pins) or JSON plan path (for check / build).
+        input: String,
+        /// Filter symbol name (for pins).
+        #[arg(long)]
+        symbol: Option<String>,
+        /// Rotation in degrees (0/90/180/270, for pins).
+        #[arg(long, default_value_t = 0)]
+        rot: i32,
+        /// Extra `.kicad_sym` libraries to load (repeatable).
+        #[arg(long = "lib")]
+        libs: Vec<String>,
+        /// Expected netlist file (`NAME: REF.PIN ...` or JSON map).
+        #[arg(long)]
+        expect: Option<String>,
+        /// Partial plan check (only compare nets for parts drawn so far).
+        #[arg(long)]
+        partial: bool,
+        /// Output `.kicad_sch` path (required for build).
+        #[arg(short, long)]
+        out: Option<String>,
+        /// Skip kicad-cli ERC after build.
+        #[arg(long)]
+        no_erc: bool,
+        #[arg(long, default_value = "pcb_work/sch")]
+        work: String,
+    },
+    /// SPICE simulation harness on stock ngspice + kicad-cli: convergence retry ladder, waveform measures, Tian's
+    /// method loop-gain, and parameter sweeps.
+    Sim {
+        /// Action: run, loopgain, sweep, or measure.
+        action: String,
+        /// Input `.kicad_sch`, `.cir`/`.spice` deck, or waveform `.dat` file (for measure).
+        input: String,
+        /// SPICE analysis command (e.g. ".tran 1u 10m" or ".ac dec 50 1 100meg").
+        #[arg(long, default_value = ".ac dec 50 1 100meg")]
+        analysis: String,
+        /// Signals to record (comma-separated, e.g. V(out),I(R1)).
+        #[arg(long, value_delimiter = ',')]
+        signals: Vec<String>,
+        /// Named waveform measures: NAME=KIND SIG [k=v ...] (repeatable).
+        #[arg(long = "measure")]
+        measures: Vec<String>,
+        /// Component value overrides for this run: REF=VAL (repeatable).
+        #[arg(long = "set")]
+        overrides: Vec<String>,
+        /// Break node pair "NODE_X,NODE_Y" for loopgain (Tian's method).
+        #[arg(long = "break")]
+        break_nodes: Option<String>,
+        /// Parameter/component name for sweep (e.g. R1).
+        #[arg(long)]
+        param: Option<String>,
+        /// Comma-separated values for sweep (e.g. 1k,2k,5k,10k).
+        #[arg(long, value_delimiter = ',')]
+        values: Vec<String>,
+        /// Include peak-preserving compacted waveforms up to N points.
+        #[arg(long)]
+        waves: Option<usize>,
+        /// Treat file columns as complex AC (freq re im) for `measure`.
+        #[arg(long)]
+        ac: bool,
+        /// Emit the generated SPICE deck without running ngspice.
+        #[arg(long)]
+        netlist_only: bool,
+        /// ngspice binary path.
+        #[arg(long, env = "PCB_NGSPICE", default_value = "ngspice")]
+        ngspice: String,
+        #[arg(long, default_value = "pcb_work/sim")]
+        work: String,
+    },
+    /// Gate 1 / Gate 2 datasheet-audit evidence packet and judged-finding recorder (requiring datasheet page citations).
+    ReviewPacket {
+        /// pcb.toml, or the folder holding it.
+        #[arg(long, default_value = ".")]
+        project: String,
+        /// Maximum review-worthy parts to emit (0 = unlimited).
+        #[arg(long, default_value_t = 24)]
+        limit: usize,
+        /// Include two-pin passives as well as ICs, connectors, crystals and 6+ pad parts.
+        #[arg(long)]
+        all: bool,
+        /// Validate and record agent-judged datasheet findings JSON (each finding must cite a datasheet page).
+        #[arg(long)]
+        record: Option<String>,
+        /// Write a Markdown review report to this path.
+        #[arg(short, long)]
+        out: Option<String>,
+        #[arg(long, default_value = "pcb_work/review_packet")]
+        work: String,
+    },
 }
 
 fn parse_region(s: &str) -> Result<(f64, f64, f64, f64)> {
@@ -710,6 +938,12 @@ fn command_name(c: &Cmd) -> &'static str {
         Cmd::Sync { .. } => "sync",
         Cmd::Place { .. } => "place",
         Cmd::Drawing { .. } => "drawing",
+        Cmd::PlaceAudit { .. } => "place-audit",
+        Cmd::Corridor { .. } => "corridor",
+        Cmd::Fab { .. } => "fab",
+        Cmd::Sch { .. } => "sch",
+        Cmd::Sim { .. } => "sim",
+        Cmd::ReviewPacket { .. } => "review-packet",
     }
 }
 
@@ -1210,6 +1444,7 @@ fn run(cli: Cli) -> Result<Reply> {
             axis,
             layers,
             width,
+            min_width,
             clearance,
             via,
             drill,
@@ -1235,6 +1470,7 @@ fn run(cli: Cli) -> Result<Reply> {
             &axis,
             &layers,
             width,
+            min_width,
             clearance,
             via,
             drill,
@@ -1622,6 +1858,239 @@ fn run(cli: Cli) -> Result<Reply> {
             render::png(&b, &o, &out)?;
             Ok(Reply { outcome: Outcome::Done, error: None, written: Some(out.clone()), warnings: vec![], human: format!("wrote {out}"), data: json!({}) })
         }
+        Cmd::PlaceAudit {
+            board,
+            ic,
+            ground,
+            front,
+            via_search,
+            track,
+            clear,
+            via,
+            edge,
+            chain,
+            rf_track,
+            ties,
+            route_check,
+            escape,
+            no_escape,
+            group,
+            lift,
+            radius,
+            step,
+            max_orders,
+            top,
+        } => {
+            let b = Board::load(&board)?;
+            let opts = place_audit::AuditOpts {
+                ic,
+                ground,
+                front_mm: front,
+                via_search_mm: via_search,
+                track_mm: track,
+                clearance_mm: clear,
+                via_mm: via,
+                edge_mm: edge,
+                chain,
+                rf_track_mm: rf_track,
+                ties,
+                route_check,
+                escape,
+                no_escape,
+                group,
+                lift,
+                radius_mm: radius,
+                step_mm: step,
+                max_orders,
+                top,
+            };
+            let rep = place_audit::run(&b, std::path::Path::new(&board), &opts)?;
+            let mut warnings = vec![];
+            if rep.summary.wrong_orientation > 0 {
+                warnings.push(contract::warn("place-orientation", format!("{} part(s) have their ground pad facing the IC pin", rep.summary.wrong_orientation)));
+            }
+            if rep.summary.unreachable_gnd_vias > 0 {
+                warnings.push(contract::warn("gnd-via-blocked", format!("{} ground pad(s) have no legal via site within {via_search} mm", rep.summary.unreachable_gnd_vias)));
+            }
+            if rep.summary.blocked_fronts > 0 {
+                warnings.push(contract::warn("fanout-blocked", format!("{} IC signal pin(s) have blocked 0/+45/-45 deg fan-out fronts", rep.summary.blocked_fronts)));
+            }
+            let human = format!(
+                "pcb place-audit: {} IC(s), {} wrong-orientation, {} unreachable GND via(s), {} blocked front(s)",
+                rep.summary.ics_audited, rep.summary.wrong_orientation, rep.summary.unreachable_gnd_vias, rep.summary.blocked_fronts
+            );
+            Ok(Reply { outcome: Outcome::Done, error: None, written: None, warnings, human, data: serde_json::to_value(&rep)? })
+        }
+        Cmd::Corridor { board, from, to, layer, nets, width, gap, clearance } => {
+            let b = Board::load(&board)?;
+            let opts = corridor::CorridorOpts {
+                from: shove::parse_xy(&from, "--from")?,
+                to: shove::parse_xy(&to, "--to")?,
+                layer,
+                nets,
+                width_mm: width,
+                gap_mm: gap,
+                clearance_mm: clearance,
+            };
+            let rep = corridor::run(&b, std::path::Path::new(&board), &opts)?;
+            let human = format!(
+                "pcb corridor ({}): available {:.3} mm, required {:.3} mm (deficit {:.3} mm) -> {}",
+                rep.layer,
+                rep.available_mm,
+                rep.required_mm,
+                rep.deficit_mm,
+                if rep.fits { "fits" } else { "too narrow" }
+            );
+            Ok(Reply { outcome: Outcome::Done, error: None, written: None, warnings: vec![], human, data: serde_json::to_value(&rep)? })
+        }
+        Cmd::Fab { fab: fab_name, project: proj, tier, z0, zdiff, diff_gap, stackup: stackup_id, write_stackup, dru, write_dru, work } => {
+            let opts = stackup::FabOpts {
+                fab_name,
+                project: proj.map(|p| project::locate(&p).to_string_lossy().to_string()),
+                tier,
+                single_ohms: z0,
+                diff_ohms: zdiff,
+                diff_gap_mm: diff_gap,
+                stackup_id,
+                write_stackup,
+                sync_dru: dru,
+                write_dru,
+                work,
+            };
+            let rep = stackup::run(&opts)?;
+            let mut warnings = vec![];
+            if !rep.dru_conflicts.is_empty() {
+                warnings.push(contract::warn("dru-conflict", format!("{} user .kicad_dru rule(s) loosen below fab minimums", rep.dru_conflicts.len())));
+            }
+            let human = format!(
+                "pcb fab {} ({} layers, tier {}): stackup {}, {} proposal(s), {} tier note(s), {} dru conflict(s)",
+                rep.fab,
+                rep.layers,
+                rep.tier,
+                rep.chosen_stackup.as_deref().unwrap_or("none"),
+                rep.proposals.len(),
+                rep.tier_notes.len(),
+                rep.dru_conflicts.len()
+            );
+            Ok(Reply { outcome: Outcome::Done, error: None, written: rep.written.clone(), warnings, human, data: serde_json::to_value(&rep)? })
+        }
+        Cmd::Sch { action, input, symbol, rot, libs, expect, partial, out, no_erc, work } => match action.as_str() {
+            "pins" => {
+                let syms = sch::cmd_pins(std::path::Path::new(&input), symbol.as_deref(), rot)?;
+                let human = format!("pcb sch pins: {} symbol(s) in {input}", syms.len());
+                Ok(Reply { outcome: Outcome::Done, error: None, written: None, warnings: vec![], human, data: json!({ "action": "pins", "symbols": syms }) })
+            }
+            "check" => {
+                let rep = sch::cmd_check(std::path::Path::new(&input), &libs, expect.as_deref().map(std::path::Path::new), partial)?;
+                let human = format!(
+                    "pcb sch check: {} ({}, {} parts, {} nets, {} finding(s), {} advice)",
+                    if rep.clean { "PLAN CLEAN" } else { "findings" },
+                    rep.paper,
+                    rep.part_count,
+                    rep.net_count,
+                    rep.findings.len(),
+                    rep.advice.len()
+                );
+                Ok(Reply {
+                    outcome: if rep.clean { Outcome::Done } else { Outcome::Rejected },
+                    error: None,
+                    written: None,
+                    warnings: vec![],
+                    human,
+                    data: serde_json::to_value(&rep)?,
+                })
+            }
+            "build" => {
+                let out_path = out.as_deref().ok_or_else(|| contract::refused("usage", "pcb sch build requires -o OUT.kicad_sch"))?;
+                let rep = sch::cmd_build(
+                    std::path::Path::new(&input),
+                    std::path::Path::new(out_path),
+                    &libs,
+                    expect.as_deref().map(std::path::Path::new),
+                    !no_erc,
+                    std::path::Path::new(&work),
+                )?;
+                let human = if let Some(ref w) = rep.written {
+                    format!("pcb sch build: wrote {w} ({}, {} parts, {} nets, clean={})", rep.paper, rep.part_count, rep.net_count, rep.clean)
+                } else {
+                    format!("pcb sch build rejected: {} finding(s)", rep.findings.len())
+                };
+                Ok(Reply {
+                    outcome: if rep.clean { Outcome::Done } else { Outcome::Rejected },
+                    error: None,
+                    written: rep.written.clone(),
+                    warnings: vec![],
+                    human,
+                    data: serde_json::to_value(&rep)?,
+                })
+            }
+            other => Err(contract::refused("usage", format!("unknown sch action {other:?}; use pins, check or build"))),
+        },
+        Cmd::Sim { action, input, analysis, signals, measures, overrides, break_nodes, param, values, waves, ac, netlist_only, ngspice, work } => {
+            let mut ovs = vec![];
+            for o in &overrides {
+                let (k, v) = o.split_once('=').ok_or_else(|| contract::refused("usage", format!("bad --set {o:?}: use REF=VAL")))?;
+                ovs.push((k.trim().to_string(), v.trim().to_string()));
+            }
+            match action.as_str() {
+                "run" => {
+                    let rep = sim::cmd_run(std::path::Path::new(&input), &analysis, &signals, &measures, &ovs, waves, netlist_only, &ngspice, std::path::Path::new(&work))?;
+                    let human = format!("pcb sim run ({}): {} signal(s), {} measure(s)", rep.analysis, rep.signals.len(), rep.measures.len());
+                    Ok(Reply { outcome: Outcome::Done, error: None, written: None, warnings: vec![], human, data: serde_json::to_value(&rep)? })
+                }
+                "loopgain" => {
+                    let bn = break_nodes.as_deref().ok_or_else(|| contract::refused("usage", "pcb sim loopgain requires --break NODE_X,NODE_Y"))?;
+                    let (nx, ny) = bn.split_once(',').ok_or_else(|| contract::refused("usage", "--break must be NODE_X,NODE_Y"))?;
+                    let rep = sim::cmd_loopgain(std::path::Path::new(&input), nx.trim(), ny.trim(), &analysis, waves, &ngspice, std::path::Path::new(&work))?;
+                    let human = format!(
+                        "pcb sim loopgain ({}, {}): DC {:?} dB, f0 {:?} Hz, PM {:?} deg, GM {:?} dB",
+                        rep.break_nodes[0], rep.break_nodes[1], rep.dc_gain_db, rep.crossover_hz, rep.phase_margin_deg, rep.gain_margin_db
+                    );
+                    Ok(Reply { outcome: Outcome::Done, error: None, written: None, warnings: vec![], human, data: serde_json::to_value(&rep)? })
+                }
+                "sweep" => {
+                    let p = param.as_deref().ok_or_else(|| contract::refused("usage", "pcb sim sweep requires --param NAME"))?;
+                    let rep = sim::cmd_sweep(std::path::Path::new(&input), p, &values, &analysis, &measures, &ngspice, std::path::Path::new(&work))?;
+                    let human = format!("pcb sim sweep ({}): {} point(s)", rep.param, rep.rows.len());
+                    Ok(Reply { outcome: Outcome::Done, error: None, written: None, warnings: vec![], human, data: serde_json::to_value(&rep)? })
+                }
+                "measure" => {
+                    let rep = sim::cmd_measure_file(std::path::Path::new(&input), &signals, ac, &measures, waves)?;
+                    let human = format!("pcb sim measure: {} measure(s) from {input}", rep.measures.len());
+                    Ok(Reply { outcome: Outcome::Done, error: None, written: None, warnings: vec![], human, data: serde_json::to_value(&rep)? })
+                }
+                other => Err(contract::refused("usage", format!("unknown sim action {other:?}; use run, loopgain, sweep or measure"))),
+            }
+        }
+        Cmd::ReviewPacket { project: proj, limit, all, record, out, work } => {
+            let l = project::load(&project::locate(&proj))?;
+            let rep = review_packet::run(
+                &l,
+                limit,
+                all,
+                record.as_deref().map(std::path::Path::new),
+                out.as_deref().map(std::path::Path::new),
+                std::path::Path::new(&work),
+            )?;
+            let rejected = rep.judged.as_ref().is_some_and(|j| j.blockers > 0);
+            let human = format!(
+                "pcb review-packet ({} v{}): {}/{} review-worthy part(s) shown ({} total){}",
+                rep.project,
+                rep.version,
+                rep.shown,
+                rep.review_worthy,
+                rep.total_components,
+                rep.judged.as_ref().map(|j| format!(", judged verdict: {} ({} blocker, {} should-fix)", j.verdict, j.blockers, j.should_fix)).unwrap_or_default()
+            );
+            Ok(Reply {
+                outcome: if rejected { Outcome::Rejected } else { Outcome::Done },
+                error: None,
+                written: rep.written.clone(),
+                warnings: vec![],
+                human,
+                data: serde_json::to_value(&rep)?,
+            })
+        }
     }
 }
 
@@ -1822,6 +2291,7 @@ fn shove_cmd(
     axis: &str,
     layers: &[String],
     width: Option<f64>,
+    min_width: Option<f64>,
     clearance: Option<f64>,
     via: Option<f64>,
     drill: Option<f64>,
@@ -1883,6 +2353,7 @@ fn shove_cmd(
         mode,
         layers,
         width_mm: width,
+        min_width_mm: min_width,
         clearance_mm: clearance,
         via_mm: via,
         drill_mm: drill,

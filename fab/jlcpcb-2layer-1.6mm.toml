@@ -44,3 +44,27 @@ why = "Economic assembly takes ENIG on green boards only"
 when = { layers = 2, mask = "black" }
 unless_copper = ["hasl", "hasl-lead-free"]
 why = "Economic assembly takes black 2-layer boards with HASL only"
+
+[extra_limits]
+track_mm = 0.10
+gap_mm = 0.10
+via_drill_mm = 0.2
+via_pad_mm = 0.45
+cu_edge_mm = 0.2
+
+[recommended_limits]
+track_mm = 0.15
+gap_mm = 0.15
+via_drill_mm = 0.3
+via_pad_mm = 0.6
+cu_edge_mm = 0.3
+
+[[stackups]]
+id = "JLC02161H"
+default = true
+thickness_mm = 1.6
+plies = [
+  { kind = "copper", thickness_mm = 0.035 },
+  { kind = "core", material = "FR4", thickness_mm = 1.53, er = 4.6 },
+  { kind = "copper", thickness_mm = 0.035 },
+]

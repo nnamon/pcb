@@ -48,6 +48,40 @@ pub struct Refusal {
     pub why: String,
 }
 
+/// Optional finer (extra-cost) or recommended tier limits for a fab process.
+#[derive(Debug, Deserialize, Serialize, Clone, Default)]
+#[serde(deny_unknown_fields)]
+pub struct TierLimits {
+    pub track_mm: Option<f64>,
+    pub gap_mm: Option<f64>,
+    pub via_drill_mm: Option<f64>,
+    pub via_pad_mm: Option<f64>,
+    pub cu_edge_mm: Option<f64>,
+}
+
+/// One ply of a published fab stackup (copper, prepreg, or core).
+#[derive(Debug, Deserialize, Serialize, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct Ply {
+    pub kind: String,
+    #[serde(default)]
+    pub material: Option<String>,
+    pub thickness_mm: f64,
+    #[serde(default)]
+    pub er: Option<f64>,
+}
+
+/// A published fab stackup (layers, total thickness, and ply sequence top to bottom).
+#[derive(Debug, Deserialize, Serialize, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct FabStackup {
+    pub id: String,
+    #[serde(default)]
+    pub default: bool,
+    pub thickness_mm: f64,
+    pub plies: Vec<Ply>,
+}
+
 #[derive(Debug, Deserialize, Serialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct Fab {
@@ -56,6 +90,12 @@ pub struct Fab {
     /// The day the limits were last read from the fab's pages.
     pub checked: String,
     pub limits: Limits,
+    #[serde(default)]
+    pub extra_limits: TierLimits,
+    #[serde(default)]
+    pub recommended_limits: TierLimits,
+    #[serde(default)]
+    pub stackups: Vec<FabStackup>,
     #[serde(default)]
     pub economic_refuses: Vec<Refusal>,
     /// Whether `economic_refuses` was read from the fab's assembly pages for this layer count. When it was not,
@@ -78,27 +118,33 @@ pub fn load(name: &str) -> Option<Fab> {
 }
 
 impl Fab {
-    /// The limits as KiCad custom rules.
-    pub fn kicad_rules(&self) -> String {
+    /// The limits as KiCad custom rules for either `free` (default) or `extra` (finer/extra-cost) tier.
+    pub fn kicad_rules_for_tier(&self, tier: &str) -> String {
         let l = &self.limits;
+        let e = &self.extra_limits;
+        let (track, gap, vdrill, vpad, edge) = if tier == "extra" {
+            (
+                e.track_mm.unwrap_or(l.track_mm),
+                e.gap_mm.unwrap_or(l.gap_mm),
+                e.via_drill_mm.unwrap_or(l.via_drill_mm),
+                e.via_pad_mm.unwrap_or(l.via_pad_mm),
+                e.cu_edge_mm.unwrap_or(l.cu_edge_mm),
+            )
+        } else {
+            (l.track_mm, l.gap_mm, l.via_drill_mm, l.via_pad_mm, l.cu_edge_mm)
+        };
         let mut s = format!(
-            r#"
-(rule "pcb fab: track width" (severity error) (constraint track_width (min {}mm)))
-(rule "pcb fab: clearance" (severity error) (constraint clearance (min {}mm)))
-(rule "pcb fab: via drill" (severity error) (condition "A.Type == 'Via'") (constraint hole_size (min {}mm)))
-(rule "pcb fab: via pad" (severity error) (condition "A.Type == 'Via'") (constraint via_diameter (min {}mm)))
+            r#"(rule "pcb fab: track width" (severity error) (constraint track_width (min {track}mm)))
+(rule "pcb fab: clearance" (severity error) (constraint clearance (min {gap}mm)))
+(rule "pcb fab: via drill" (severity error) (condition "A.Type == 'Via'") (constraint hole_size (min {vdrill}mm)))
+(rule "pcb fab: via pad" (severity error) (condition "A.Type == 'Via'") (constraint via_diameter (min {vpad}mm)))
 (rule "pcb fab: hole to hole, same net" (severity error) (condition "A.Net == B.Net && A.NetName != ''") (constraint hole_to_hole (min {}mm)))
 (rule "pcb fab: hole to hole, other nets" (severity error) (condition "A.Net != B.Net || A.NetName == ''") (constraint hole_to_hole (min {}mm)))
-(rule "pcb fab: copper to edge" (severity error) (constraint edge_clearance (min {}mm)))
+(rule "pcb fab: copper to edge" (severity error) (constraint edge_clearance (min {edge}mm)))
 (rule "pcb fab: copper to unplated holes" (severity error) (condition "B.Type == 'Pad' && B.Pad_Type == 'NPTH, mechanical'") (constraint hole_clearance (min {}mm)))
 "#,
-            l.track_mm,
-            l.gap_mm,
-            l.via_drill_mm,
-            l.via_pad_mm,
             l.hole_hole_same_net_mm,
             l.hole_hole_mm,
-            l.cu_edge_mm,
             l.npth_copper_mm
         );
         if let (Some(v), Some(c)) = (l.inner_hole_via_mm, l.inner_hole_comp_mm) {
@@ -109,6 +155,11 @@ impl Fab {
             );
         }
         s
+    }
+
+    /// The limits as KiCad custom rules.
+    pub fn kicad_rules(&self) -> String {
+        format!("\n{}", self.kicad_rules_for_tier("free"))
     }
 
     /// Why the Economic assembly service refuses this board spec, if it does.
