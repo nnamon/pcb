@@ -15,7 +15,7 @@ use crate::project::Loaded;
 use crate::sexpr;
 use anyhow::Result;
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::process::Command;
 
@@ -145,8 +145,14 @@ pub fn run(l: &Loaded, out_dir: &str, work: &Path) -> Result<Report> {
     rep.problems.extend(drift.iter().map(|d| format!("circuit or places: {d}")));
     // JLCPCB's data again, from the cache `pcb parts --live` keeps (re-run at release, P9): stock, Economic, the
     // footprints' offsets; a project with no cache is warned
+    let mut mpns: BTreeMap<String, String> = BTreeMap::new();
     if crate::parts::dir(l).is_dir() {
         let pr = crate::parts::check(l, Some(&b), work)?;
+        for info in &pr.parts {
+            if let Some(m) = info.mpn.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                mpns.insert(info.lcsc.clone(), m.to_string());
+            }
+        }
         rep.problems.extend(pr.findings.iter().map(|f| format!("parts {}: {}", f.item, f.message)));
         rep.warnings.extend(pr.warnings);
         rep.parts_checked = true;
@@ -204,15 +210,8 @@ pub fn run(l: &Loaded, out_dir: &str, work: &Path) -> Result<Report> {
         let r = (q.rot * 1000.0).round() / 1000.0;
         cpl.push_str(&format!("{},{:.3}mm,{:.3}mm,{},{}\n", csv_field(&q.reference), q.x, q.y, if q.bottom { "Bottom" } else { "Top" }, sexpr::fmt_num(r)));
     }
-    let mut groups: BTreeMap<(String, String, String), Vec<String>> = BTreeMap::new();
-    for q in &parts {
-        groups.entry((q.lcsc.clone(), q.value.clone(), q.footprint.clone())).or_default().push(q.reference.clone());
-    }
-    let mut bom = String::from("Comment,Designator,Footprint,LCSC Part #\n");
-    for ((lcsc, value, fp), refs) in &groups {
-        bom.push_str(&format!("{},{},{},{}\n", csv_field(value), csv_field(&refs.join(",")), csv_field(fp), csv_field(lcsc)));
-    }
-    rep.bom_lines = groups.len();
+    let (bom, bom_lines) = format_bom(&parts, &mpns);
+    rep.bom_lines = bom_lines;
     rep.cpl_rows = parts.len();
     rep.bottom_parts = parts.iter().filter(|q| q.bottom).count();
     std::fs::write(out.join(format!("{stem}_BOM.csv")), bom)?;
@@ -357,9 +356,78 @@ pub fn cpl_rotation(kicad_deg: f64, offset_deg: f64, bottom: bool) -> f64 {
 }
 
 
+/// Group assembled parts into JLCPCB BOM rows by `(LCSC Part #, Footprint)` so identical parts with
+/// different functional labels (e.g. `RESET` and `FNC` on the same tactile switch) stay on one row.
+/// JLCPCB's BOM importer merges duplicate LCSC codes and unchecks rows whose comments disagree.
+fn format_bom(parts: &[Part], mpns: &BTreeMap<String, String>) -> (String, usize) {
+    let mut groups: BTreeMap<(String, String), (BTreeSet<String>, Vec<String>)> = BTreeMap::new();
+    for q in parts {
+        let entry = groups.entry((q.lcsc.clone(), q.footprint.clone())).or_default();
+        entry.0.insert(q.value.clone());
+        entry.1.push(q.reference.clone());
+    }
+    let mut bom = String::from("Comment,Designator,Footprint,LCSC Part #\n");
+    for ((lcsc, fp), (values, refs)) in &groups {
+        let comment = if values.len() == 1 {
+            values.iter().next().cloned().unwrap_or_default()
+        } else if let Some(mpn) = mpns.get(lcsc) {
+            mpn.clone()
+        } else {
+            values.iter().cloned().collect::<Vec<_>>().join(" / ")
+        };
+        bom.push_str(&format!(
+            "{},{},{},{}\n",
+            csv_field(&comment),
+            csv_field(&refs.join(",")),
+            csv_field(fp),
+            csv_field(lcsc)
+        ));
+    }
+    (bom, groups.len())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn mk_part(reference: &str, value: &str, footprint: &str, lcsc: &str) -> Part {
+        Part {
+            reference: reference.into(),
+            value: value.into(),
+            footprint: footprint.into(),
+            lcsc: lcsc.into(),
+            x: 0.0,
+            y: 0.0,
+            rot: 0.0,
+            bottom: false,
+        }
+    }
+
+    #[test]
+    fn bom_merges_same_lcsc_with_different_functional_values() {
+        let parts = vec![
+            mk_part("C1", "100nF", "C0402", "C1525"),
+            mk_part("C2", "100nF", "C0402", "C1525"),
+            mk_part("SW2", "RESET", "SW-SMD_L3.9-W3.0-P4.45", "C720477"),
+            mk_part("SW4", "FNC", "SW-SMD_L3.9-W3.0-P4.45", "C720477"),
+        ];
+        let mut mpns = BTreeMap::new();
+        mpns.insert("C1525".into(), "CL05B104KO5NNNC".into());
+        mpns.insert("C720477".into(), "TS-1088-AR02016".into());
+
+        let (bom, lines) = format_bom(&parts, &mpns);
+        assert_eq!(lines, 2);
+        assert_eq!(
+            bom,
+            "Comment,Designator,Footprint,LCSC Part #\n\
+             100nF,\"C1,C2\",C0402,C1525\n\
+             TS-1088-AR02016,\"SW2,SW4\",SW-SMD_L3.9-W3.0-P4.45,C720477\n"
+        );
+
+        let (bom_no_mpn, lines_no_mpn) = format_bom(&parts, &BTreeMap::new());
+        assert_eq!(lines_no_mpn, 2);
+        assert!(bom_no_mpn.contains("FNC / RESET,\"SW2,SW4\",SW-SMD_L3.9-W3.0-P4.45,C720477\n"));
+    }
 
     #[test]
     fn bottom_rotation_is_seen_from_the_bottom() {
