@@ -19,8 +19,10 @@ mod freerouting;
 mod gates;
 mod gerber;
 mod gate;
+mod hyp;
 mod kicad;
 mod length;
+mod mechanical;
 mod tune;
 mod netlist;
 mod parts;
@@ -39,6 +41,7 @@ mod sch;
 mod pathfinder;
 mod sexpr;
 mod shove;
+mod si_pi;
 mod sim;
 mod stackup;
 mod stamp;
@@ -504,6 +507,12 @@ enum Cmd {
         /// Plan and check through pcb edit without running DRC or writing a board
         #[arg(long)]
         dry_run: bool,
+        /// Add KiCad 10 teardrop parameters on pads and vias connected to fine traces (<= --teardrop-max-width)
+        #[arg(long)]
+        teardrops: bool,
+        /// Maximum trace width (mm) that receives teardrops when --teardrops is enabled
+        #[arg(long, default_value_t = 0.25)]
+        teardrop_max_width: f64,
         #[arg(long, default_value = "pcb_work/tidy")]
         work: String,
         /// Output board (default: overwrite the input board)
@@ -881,6 +890,36 @@ enum Cmd {
         #[arg(long, default_value = "pcb_work/review_packet")]
         work: String,
     },
+    /// Signal and power integrity checks: DC IR-drop & Joule heating, routed impedance against stackup, and
+    /// same-layer parallel crosstalk.
+    Sipi {
+        /// pcb.toml, or the folder holding it.
+        #[arg(long, default_value = ".")]
+        project: String,
+    },
+    /// 3D mechanical Z-height checks, regional height keepouts, switch/connector edge accessibility, and STEP export.
+    Mechanical {
+        /// pcb.toml, or the folder holding it.
+        #[arg(long, default_value = ".")]
+        project: String,
+        /// Export a 3D STEP model via `kicad-cli pcb export step` to this path.
+        #[arg(long)]
+        export_step: Option<String>,
+    },
+    /// Export a KiCad 10 board to Mentor/Siemens HyperLynx `.hyp` (BoardSim ASCII VERSION=2.11) for external SI/PI tools.
+    ExportHyp {
+        /// Board file (`.kicad_pcb`).
+        board: String,
+        /// Output `.hyp` file path.
+        #[arg(short, long)]
+        out: String,
+        /// Optional fab profile name (used for stackup if the board has no embedded `(stackup ...)`).
+        #[arg(long)]
+        fab: Option<String>,
+        /// Optional `pcb.toml` (or folder holding it) to resolve `[project] fab`.
+        #[arg(long)]
+        project: Option<String>,
+    },
 }
 
 fn parse_region(s: &str) -> Result<(f64, f64, f64, f64)> {
@@ -944,6 +983,9 @@ fn command_name(c: &Cmd) -> &'static str {
         Cmd::Sch { .. } => "sch",
         Cmd::Sim { .. } => "sim",
         Cmd::ReviewPacket { .. } => "review-packet",
+        Cmd::Sipi { .. } => "sipi",
+        Cmd::Mechanical { .. } => "mechanical",
+        Cmd::ExportHyp { .. } => "export-hyp",
     }
 }
 
@@ -1495,6 +1537,8 @@ fn run(cli: Cli) -> Result<Reply> {
             no_reroute,
             ops_out,
             dry_run,
+            teardrops,
+            teardrop_max_width,
             work,
             out,
         } => tidy_cmd(
@@ -1509,6 +1553,8 @@ fn run(cli: Cli) -> Result<Reply> {
             !no_reroute,
             ops_out.as_deref(),
             dry_run,
+            teardrops,
+            teardrop_max_width,
             &work,
             out.as_deref(),
         ),
@@ -2091,6 +2137,78 @@ fn run(cli: Cli) -> Result<Reply> {
                 data: serde_json::to_value(&rep)?,
             })
         }
+        Cmd::Sipi { project: proj } => {
+            let l = project::load(&project::locate(&proj))?;
+            let problems = project::check(&l.project);
+            if !problems.is_empty() {
+                return Err(contract::refused("config", problems.join("; ")));
+            }
+            let rep = si_pi::run(&l)?;
+            let rejected = !rep.findings.is_empty();
+            let human = format!(
+                "pcb sipi ({}): {} IR-drop net(s), {} impedance net(s), {} parallel pair(s), {} finding(s)",
+                rep.stackup_source,
+                rep.ir_drop.len(),
+                rep.impedance.len(),
+                rep.crosstalk.len(),
+                rep.findings.len()
+            );
+            Ok(Reply {
+                outcome: if rejected { Outcome::Rejected } else { Outcome::Done },
+                error: None,
+                written: None,
+                warnings: vec![],
+                human,
+                data: serde_json::to_value(&rep)?,
+            })
+        }
+        Cmd::Mechanical { project: proj, export_step } => {
+            let l = project::load(&project::locate(&proj))?;
+            let problems = project::check(&l.project);
+            if !problems.is_empty() {
+                return Err(contract::refused("config", problems.join("; ")));
+            }
+            let rep = mechanical::run(&l, export_step.as_deref())?;
+            let rejected = !rep.findings.is_empty();
+            let human = format!(
+                "pcb mechanical: {}/{} part(s) with height, {} with 3D model, tallest top {:?} mm ({:?}), {} finding(s){}",
+                rep.parts_with_height,
+                rep.parts_total,
+                rep.parts_with_3d_model,
+                rep.tallest_top_mm,
+                rep.tallest_top_ref,
+                rep.findings.len(),
+                rep.step_exported.as_ref().map(|p| format!(", wrote STEP {p} ({} bytes)", rep.step_bytes.unwrap_or(0))).unwrap_or_default()
+            );
+            Ok(Reply {
+                outcome: if rejected { Outcome::Rejected } else { Outcome::Done },
+                error: None,
+                written: rep.step_exported.clone(),
+                warnings: vec![],
+                human,
+                data: serde_json::to_value(&rep)?,
+            })
+        }
+        Cmd::ExportHyp { board, out, fab: fab_arg, project: proj } => {
+            let fab_name = match (fab_arg, proj) {
+                (Some(f), _) => Some(f),
+                (None, Some(pp)) => Some(project::load(&project::locate(&pp))?.project.project.fab),
+                (None, None) => None,
+            };
+            let rep = hyp::export_file(std::path::Path::new(&board), std::path::Path::new(&out), fab_name.as_deref())?;
+            let human = format!(
+                "pcb export-hyp: wrote {} ({} bytes, {} layers, {} devices, {} nets, {} segs, {} vias, {} pours)",
+                rep.out, rep.bytes, rep.layers, rep.devices, rep.nets, rep.segments, rep.vias, rep.polygons
+            );
+            Ok(Reply {
+                outcome: Outcome::Done,
+                error: None,
+                written: Some(rep.out.clone()),
+                warnings: vec![],
+                human,
+                data: serde_json::to_value(&rep)?,
+            })
+        }
     }
 }
 
@@ -2424,6 +2542,8 @@ fn tidy_cmd(
     reroute: bool,
     ops_out: Option<&str>,
     dry_run: bool,
+    teardrops: bool,
+    teardrop_max_width: f64,
     work: &str,
     out: Option<&str>,
 ) -> Result<Reply> {
@@ -2443,6 +2563,8 @@ fn tidy_cmd(
         unlock,
         reroute,
         dry_run,
+        teardrops,
+        teardrop_max_width_mm: teardrop_max_width,
         critical_nets: &crit,
         drc_allow: &allow,
     };

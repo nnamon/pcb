@@ -1,0 +1,48 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "urn:pcb:sipi",
+ "title": "pcb sipi output",
+ "allOf": [
+  {
+   "$ref": "urn:pcb:envelope"
+  }
+ ],
+ "properties": {
+  "schema": {
+   "const": "pcb/sipi/1"
+  }
+ },
+ "if": {
+  "properties": {
+   "outcome": {
+    "enum": [
+     "done",
+     "rejected"
+    ]
+   }
+  }
+ },
+ "then": {
+  "properties": {
+   "data": {
+    "type": "object",
+    "required": [
+     "stackup_source",
+     "board_thickness_mm",
+     "ir_drop",
+     "impedance",
+     "crosstalk",
+     "findings"
+    ],
+    "properties": {
+     "stackup_source": { "type": "string" },
+     "board_thickness_mm": { "type": "number" },
+     "ir_drop": { "type": "array" },
+     "impedance": { "type": "array" },
+     "crosstalk": { "type": "array" },
+     "findings": { "type": "array" }
+    }
+   }
+  }
+ }
+}

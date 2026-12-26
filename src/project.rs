@@ -87,6 +87,38 @@ pub struct Project {
     /// Nets whose track must have plane copper beside it (0.13.0; `return-path` findings).
     #[serde(default)]
     pub return_path: Vec<crate::length::ReturnPath>,
+    /// Enclosure and mechanical Z-height limits (0.20.0, `pcb mechanical`, `mechanical` findings).
+    pub mechanical: Option<Mechanical>,
+    /// Regional component height keepouts (0.20.0, `pcb mechanical`, `mechanical` findings).
+    #[serde(default)]
+    pub height_keepout: Vec<HeightKeepout>,
+}
+
+/// Board-wide mechanical / enclosure height and edge-access limits (0.20.0).
+#[derive(Debug, Deserialize, Serialize, Default, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct Mechanical {
+    /// Maximum component height on the top side, mm.
+    pub max_height_mm: Option<f64>,
+    /// Maximum component height on the bottom side, mm.
+    pub bottom_max_height_mm: Option<f64>,
+    /// References (switches, connectors) that must stay accessible near a board edge.
+    #[serde(default)]
+    pub edge_access_refs: Vec<String>,
+    /// Maximum distance from a board edge for `edge_access_refs` (default 5.0 mm).
+    pub edge_access_max_mm: Option<f64>,
+}
+
+/// Regional height ceiling inside a rectangle (KiCad coordinates x0, y0, x1, y1 mm).
+#[derive(Debug, Deserialize, Serialize, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct HeightKeepout {
+    pub name: String,
+    pub rect: [f64; 4],
+    pub max_height_mm: f64,
+    /// "top" (default), "bottom" or "both".
+    pub side: Option<String>,
+    pub why: String,
 }
 
 /// The fab's mask colours, silkscreen colours and copper finishes (JLCPCB's order options).
@@ -391,6 +423,8 @@ pub struct PartRule {
     /// A regulator's feedback reference voltage, from its datasheet (0.9.0): the `feedback` circuit check works
     /// out the set point from it.
     pub vref_v: Option<f64>,
+    /// Component body height above the board, mm (0.20.0; overrides JLCPCB metadata for `pcb mechanical`).
+    pub height_mm: Option<f64>,
 }
 
 #[derive(Debug, Deserialize, Serialize, Default)]
@@ -416,6 +450,18 @@ pub struct NetRule {
     /// a sense resistor's included.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub carries: Vec<String>,
+    /// Maximum allowed DC IR voltage drop along the net in mV (0.20.0; requires `current_a`).
+    pub max_drop_mv: Option<f64>,
+    /// Maximum allowed DC IR drop as a percentage of `voltage_v` (0.20.0; requires `current_a` and `voltage_v`).
+    pub max_drop_pct: Option<f64>,
+    /// Target single-ended characteristic impedance in ohms (0.20.0; checked against the board stackup).
+    pub z0_ohm: Option<f64>,
+    /// Target edge-coupled differential impedance in ohms (0.20.0; checked with `pair_with` or `[[length]] pairs`).
+    pub zdiff_ohm: Option<f64>,
+    /// Allowed impedance tolerance percentage (default 10.0 %).
+    pub z_tol_pct: Option<f64>,
+    /// Partner net name for edge-coupled differential impedance checks (0.20.0).
+    pub pair_with: Option<String>,
 }
 
 /// The pads `[nets.<NET>] carries` names, as (footprint, pad) indexes into the board: a REF's pads on the net, or
@@ -628,7 +674,7 @@ pub fn check(p: &Project) -> Vec<String> {
         e.push(format!("project.pcb is {pin:?} and this is pcb {}; use the pinned version, or change the pin and run pcb check again", env!("CARGO_PKG_VERSION")));
     }
     if let Some(q) = &p.quality {
-        for (k, v) in [("power_width_mm", q.power_width_mm), ("power_neck_mm", q.power_neck_mm), ("max_detour", q.max_detour), ("detour_min_mm", q.detour_min_mm), ("max_segments_per_10mm", q.max_segments_per_10mm), ("max_broadside_mm", q.max_broadside_mm), ("small_pour_mm2", q.small_pour_mm2), ("max_decap_loop_mm", q.max_decap_loop_mm), ("max_unreferenced_mm", q.max_unreferenced_mm)] {
+        for (k, v) in [("power_width_mm", q.power_width_mm), ("power_neck_mm", q.power_neck_mm), ("max_detour", q.max_detour), ("detour_min_mm", q.detour_min_mm), ("max_segments_per_10mm", q.max_segments_per_10mm), ("max_broadside_mm", q.max_broadside_mm), ("max_parallel_mm", q.max_parallel_mm), ("small_pour_mm2", q.small_pour_mm2), ("max_decap_loop_mm", q.max_decap_loop_mm), ("max_unreferenced_mm", q.max_unreferenced_mm)] {
             if v.is_some_and(|v| !(v.is_finite() && v >= 0.0)) {
                 e.push(format!("quality.{k} must be a number of 0 or more"));
             }
@@ -905,6 +951,27 @@ pub fn check(p: &Project) -> Vec<String> {
         if r.class.as_deref().is_some_and(|c| !matches!(c, "critical" | "power" | "signal")) {
             e.push(format!("nets.{name}: class is critical, power or signal"));
         }
+        for (k, v) in [("max_drop_mv", r.max_drop_mv), ("max_drop_pct", r.max_drop_pct), ("z0_ohm", r.z0_ohm), ("zdiff_ohm", r.zdiff_ohm), ("z_tol_pct", r.z_tol_pct)] {
+            if v.is_some_and(|x| !(x.is_finite() && x > 0.0)) {
+                e.push(format!("nets.{name}.{k} must be above 0"));
+            }
+        }
+    }
+    if let Some(m) = &p.mechanical {
+        for (k, v) in [("max_height_mm", m.max_height_mm), ("bottom_max_height_mm", m.bottom_max_height_mm), ("edge_access_max_mm", m.edge_access_max_mm)] {
+            if v.is_some_and(|x| !(x.is_finite() && x > 0.0)) {
+                e.push(format!("mechanical.{k} must be above 0"));
+            }
+        }
+    }
+    for hk in &p.height_keepout {
+        let [x0, y0, x1, y1] = hk.rect;
+        if !(x1 > x0 && y1 > y0) || !(hk.max_height_mm.is_finite() && hk.max_height_mm > 0.0) || hk.why.trim().is_empty() {
+            e.push(format!("height_keepout {:?}: needs rect with x1 > x0, y1 > y0, max_height_mm > 0 and why", hk.name));
+        }
+        if hk.side.as_deref().is_some_and(|s| !matches!(s, "top" | "bottom" | "both")) {
+            e.push(format!("height_keepout {:?}: side is top, bottom or both", hk.name));
+        }
     }
     let mut lnames = std::collections::BTreeSet::new();
     for g in &p.length {
@@ -981,9 +1048,9 @@ pub fn check(p: &Project) -> Vec<String> {
         }
     }
     for w in &p.waiver {
-        if !matches!(w.check.as_str(), "drc" | "width-current" | "side" | "paste" | "testpoint" | "silk" | "ring" | "dfm" | "via-in-pad" | "paste-unassembled" | "cpl-bottom" | "edge-setting" | "near" | "edge" | "quality" | "silk-owner" | "erc" | "circuit" | "via-current" | "thermal-vias" | "length" | "return-path") {
+        if !matches!(w.check.as_str(), "drc" | "width-current" | "side" | "paste" | "testpoint" | "silk" | "silk-mirror" | "ring" | "dfm" | "via-in-pad" | "paste-unassembled" | "cpl-bottom" | "edge-setting" | "near" | "edge" | "quality" | "silk-owner" | "erc" | "circuit" | "via-current" | "thermal-vias" | "length" | "return-path" | "ir-drop" | "impedance" | "crosstalk" | "mechanical") {
             // `spec` takes no waiver: a board the Economic service refuses is ordered with service = "standard"
-            e.push(format!("waiver {:?}: check is drc, width-current, side, paste, testpoint, silk, ring, dfm, via-in-pad, paste-unassembled, cpl-bottom, edge-setting, near, edge, quality, silk-owner, erc, circuit, via-current, thermal-vias, length or return-path", w.item));
+            e.push(format!("waiver {:?}: check is drc, width-current, side, paste, testpoint, silk, silk-mirror, ring, dfm, via-in-pad, paste-unassembled, cpl-bottom, edge-setting, near, edge, quality, silk-owner, erc, circuit, via-current, thermal-vias, length, return-path, ir-drop, impedance, crosstalk or mechanical", w.item));
         }
         if w.item.trim().is_empty() || w.why.trim().is_empty() {
             e.push(format!("waiver {:?}: needs an item and a why", w.item));

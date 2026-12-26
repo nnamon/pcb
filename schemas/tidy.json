@@ -180,6 +180,10 @@
        "string",
        "null"
       ]
+     },
+     "teardrops_added": {
+      "type": "integer",
+      "minimum": 0
      }
     }
    }

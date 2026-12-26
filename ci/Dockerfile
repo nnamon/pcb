@@ -8,7 +8,7 @@
 # version in it is listed in /opt/pcb-ci/packages.txt, and the tests always run on a published tag.
 FROM ubuntu:24.04@sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852
 
-ARG IMAGE_VERSION=9
+ARG IMAGE_VERSION=10
 # KiCad 10 from the KiCad project's PPA (Ubuntu 24.04 ships 7.0.11). The PPA keeps only its newest build, so when it
 # moves on this pin stops installing: bump it and KICAD_VERSION in src/doctor.rs together and re-run the suite. Images
 # already published keep working.
@@ -33,6 +33,7 @@ RUN apt-get update \
       kicad=${KICAD_VERSION} \
       python3 python3-pip python3-shapely \
       openjdk-25-jre-headless \
+      ngspice \
       curl git build-essential pkg-config \
  && rm -rf /var/lib/apt/lists/*
 

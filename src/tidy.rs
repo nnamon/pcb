@@ -50,6 +50,8 @@ pub struct TidyOpts<'a> {
     pub unlock: bool,
     pub reroute: bool,
     pub dry_run: bool,
+    pub teardrops: bool,
+    pub teardrop_max_width_mm: f64,
     pub critical_nets: &'a BTreeSet<String>,
     pub drc_allow: &'a [DrcAllow],
 }
@@ -89,6 +91,8 @@ pub struct TidyReport {
     pub drc_total_before: usize,
     pub drc_total_after: usize,
     pub written: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub teardrops_added: Option<usize>,
 }
 
 /// True if segment `a -> b` lies within `angle_tol_deg` of 0°, 45° or 90° (or is degenerate).
@@ -1417,7 +1421,7 @@ pub fn run(board_path: &str, opts: &TidyOpts<'_>, ops_out: Option<&str>, out_pat
     let ops = sc.emit_ops();
     let layer_names: Vec<String> = layers.iter().map(|&l| st.layers[l].clone()).collect();
 
-    if ops.is_empty() {
+    if ops.is_empty() && !opts.teardrops {
         if let Some(op_file) = ops_out {
             if let Some(parent) = Path::new(op_file).parent()
                 && !parent.as_os_str().is_empty()
@@ -1448,12 +1452,20 @@ pub fn run(board_path: &str, opts: &TidyOpts<'_>, ops_out: Option<&str>, out_pat
             drc_total_before: 0,
             drc_total_after: 0,
             written: ops_out.map(|s| s.to_string()),
+            teardrops_added: None,
         });
     }
 
-    let (edited_text, edit_done) = edit::apply(&b, &ops)?;
+    let (mut edited_text, edit_done) = if ops.is_empty() { (b.src.clone(), vec![]) } else { edit::apply(&b, &ops)? };
+    let teardrops_added = if opts.teardrops {
+        let (with_td, added) = apply_teardrops(&edited_text, opts.teardrop_max_width_mm)?;
+        edited_text = with_td;
+        Some(added)
+    } else {
+        None
+    };
 
-    if opts.dry_run {
+    if opts.dry_run || (ops.is_empty() && teardrops_added == Some(0)) {
         return Ok(TidyReport {
             rules,
             layers: layer_names,
@@ -1476,6 +1488,7 @@ pub fn run(board_path: &str, opts: &TidyOpts<'_>, ops_out: Option<&str>, out_pat
             drc_total_before: 0,
             drc_total_after: 0,
             written: None,
+            teardrops_added,
         });
     }
 
@@ -1509,6 +1522,7 @@ pub fn run(board_path: &str, opts: &TidyOpts<'_>, ops_out: Option<&str>, out_pat
             drc_total_before: 0,
             drc_total_after: 0,
             written: Some(op_file.to_string()),
+            teardrops_added,
         });
     }
 
@@ -1538,7 +1552,65 @@ pub fn run(board_path: &str, opts: &TidyOpts<'_>, ops_out: Option<&str>, out_pat
         drc_total_before: g.total_before,
         drc_total_after: g.total_after,
         written: Some(g.written),
+        teardrops_added,
     })
+}
+
+const TEARDROP_SEXPR: &str = " (teardrops (best_length_ratio 0.5) (max_length 1.0) (best_width_ratio 1.0) (max_width 2.0) (curved_edges no) (filter_ratio 0.9) (enabled yes) (allow_two_segments yes) (prefer_zone_connections yes))";
+
+/// Add KiCad 10 teardrop parameters to copper pads and vias that connect to tracks `<= max_width_mm`.
+pub fn apply_teardrops(src: &str, max_width_mm: f64) -> Result<(String, usize)> {
+    let b = Board::from_str(src.to_string())?;
+    let fine_tracks: Vec<&crate::board::Track> = b.tracks.iter().filter(|t| !t.net.is_empty() && t.width <= max_width_mm + 1e-6).collect();
+    if fine_tracks.is_empty() {
+        return Ok((src.to_string(), 0));
+    }
+    let mut insertions: Vec<usize> = vec![];
+
+    // Vias connected to a fine track
+    for v_node in b.root.find_all("via") {
+        if v_node.find("teardrops").is_some() {
+            continue;
+        }
+        let Some(at) = v_node.find("at").and_then(|a| Some((a.num(1)?, a.num(2)?))) else { continue };
+        let size = v_node.find("size").and_then(|s| s.num(1)).unwrap_or(0.6);
+        let net = v_node.find("net").and_then(|n| n.arg(1)).unwrap_or("");
+        let hit = fine_tracks.iter().any(|t| {
+            t.net == net
+                && (dist((t.x0, t.y0), at) <= size / 2.0 + 0.02 || dist((t.x1, t.y1), at) <= size / 2.0 + 0.02)
+        });
+        if hit {
+            insertions.push(v_node.span.1 - 1);
+        }
+    }
+
+    // Pads connected to a fine track
+    for fp in &b.footprints {
+        let fp_node = crate::sexpr::parse(&src[fp.span.0..fp.span.1])?;
+        let pad_nodes: Vec<&crate::sexpr::Node> = fp_node.find_all("pad").collect();
+        for (pad, p_node) in fp.pads.iter().zip(pad_nodes) {
+            if p_node.find("teardrops").is_some() || pad.net.is_empty() || pad.kind == "np_thru_hole" {
+                continue;
+            }
+            let hit = fine_tracks.iter().any(|t| {
+                t.net == pad.net
+                    && crate::route::pad_on_layer(pad, &t.layer)
+                    && (in_pad(pad, (t.x0, t.y0)) || in_pad(pad, (t.x1, t.y1)))
+            });
+            if hit {
+                insertions.push(fp.span.0 + p_node.span.1 - 1);
+            }
+        }
+    }
+
+    insertions.sort_unstable();
+    insertions.dedup();
+    let count = insertions.len();
+    let mut out = src.to_string();
+    for pos in insertions.into_iter().rev() {
+        out.insert_str(pos, TEARDROP_SEXPR);
+    }
+    Ok((out, count))
 }
 
 #[cfg(test)]
@@ -1709,5 +1781,22 @@ mod tests {
         let (_, _, ops) = run_scene_tidy(&b, &crit, false, true);
         assert!(!ops.iter().any(|op| matches!(op, Op::Delete { net, .. } if net == "A")), "serpentine A must be preserved");
         assert!(!ops.iter().any(|op| matches!(op, Op::Delete { uuid: Some(u), .. } if u == "u-b2")), "T-tapped segment u-b2 must not be detached");
+    }
+
+    #[test]
+    fn teardrops_attach_to_fine_trace_pads_and_vias_idempotently() {
+        let extra = [
+            pad_fp("A1", 4.0, 6.0, "A", "F.Cu"),
+            r#"  (via (at 14 6) (size 0.6) (drill 0.3) (layers "F.Cu" "B.Cu") (net "A"))"#.to_string(),
+            seg("A", "F.Cu", 4.0, 6.0, 14.0, 6.0, 0.15, false, "u-td1"),
+        ]
+        .join("\n");
+        let b = test_board(&extra);
+        let (out1, n1) = apply_teardrops(&b.src, 0.25).unwrap();
+        assert_eq!(n1, 2, "expected pad A1.1 and via to receive teardrops");
+        assert!(out1.contains("(teardrops "));
+        // Re-running must be idempotent
+        let (_, n2) = apply_teardrops(&out1, 0.25).unwrap();
+        assert_eq!(n2, 0);
     }
 }

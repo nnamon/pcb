@@ -125,3 +125,4 @@ Every `pcb` error and warning carries one of these codes (see `src/contract.rs` 
 | `gnd-via-blocked` | place-audit | One or more small-part ground pads have no legal through-via site within `--via-search` mm; open room beside the ground pad |
 | `fanout-blocked` | place-audit | One or more escaping IC signal pins have no clear 0 or +/-45 degree channel for `--front` mm; shift blocking passives |
 | `dru-conflict` | fab | One or more user rules in `.kicad_dru` specify a minimum looser than the chosen fab tier's floor |
+| `ngspice-missing` | doctor | `ngspice` was not found on PATH; install `ngspice` (or use `pcb-ci:10`) to run `pcb sim run`, `loopgain` or `sweep` |

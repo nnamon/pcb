@@ -158,3 +158,9 @@ id = "v019_cases"
 name = "0.19.0 cases: place-audit, corridor, shove neck-down, fab stackups/dru, sch planner, sim harness, review-packet"
 run = ["tests/cases/v019_cases.py", "{pcb}", "{work}"]
 covers = ["place-audit", "corridor", "shove", "fab", "sch", "sim", "review-packet"]
+
+[[step]]
+id = "v020_cases"
+name = "0.20.0 cases: net-typo, bom value/package, silk-mirror, sipi (ir-drop/impedance/crosstalk), teardrops, mechanical/STEP, export-hyp"
+run = ["tests/cases/v020_cases.py", "{pcb}", "{work}"]
+covers = ["check", "parts", "sipi", "tidy", "mechanical", "export-hyp"]

@@ -53,7 +53,7 @@ def project(name, variant, groups, layers=4, fab="jlcpcb-4layer-1.6mm", extra=""
     os.makedirs(d, exist_ok=True)
     if variant:
         subprocess.run([sys.executable, os.path.join(here, "..", "lib", "length_board.py"), variant, os.path.join(d, "board.kicad_pcb")], check=True)
-    open(os.path.join(d, "pcb.toml"), "w").write(f'schema = 1\n[project]\nname = "len"\nversion = "0.1.0"\nboard = "board.kicad_pcb"\nlayers = {layers}\nfab = "{fab}"\npcb = "0.19"\n\n{groups}\n{extra}')
+    open(os.path.join(d, "pcb.toml"), "w").write(f'schema = 1\n[project]\nname = "len"\nversion = "0.1.0"\nboard = "board.kicad_pcb"\nlayers = {layers}\nfab = "{fab}"\npcb = "0.20"\n\n{groups}\n{extra}')
     return d
 
 

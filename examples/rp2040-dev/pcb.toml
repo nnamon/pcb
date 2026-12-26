@@ -4,7 +4,7 @@ schema = 1
 [project]
 name = "rp2040-dev"
 version = "0.1.0"
-pcb = "0.19"                  # the pcb version this project is built with; another MINOR is refused
+pcb = "0.20"                  # the pcb version this project is built with; another MINOR is refused
 board = "hw/rp2040-dev.kicad_pcb"
 netlist = "hw/rp2040-dev.kicad_sch"
 layers = 4
@@ -863,5 +863,5 @@ why = "seven pads round the RP2040 within 9 mm; short hops between them, 21 mm i
 
 [gates.layout]
 version = "0.1.0"
-passed = "2026-12-19"
-inputs = "sha256:0eb262b2eb06757f0e9ecc9fcc0afffb669ec8375b1902ed4f6fcd3ba7095af0"
+passed = "2026-12-21"
+inputs = "sha256:c938b8ff2baeb83c159353b723b15b88120d7f039350661d642ec921fde5809d"

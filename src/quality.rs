@@ -39,6 +39,8 @@ pub struct Limits {
     pub max_widths: Option<usize>,
     /// Longest run, mm, of a top track directly over a bottom track of another net.
     pub max_broadside_mm: Option<f64>,
+    /// Longest same-layer parallel run, mm, between two non-DC, non-paired nets closer than 3x dielectric height (0.20.0).
+    pub max_parallel_mm: Option<f64>,
     /// Most filled zone pieces smaller than `small_pour_mm2` on one layer.
     pub max_small_pour_pieces: Option<usize>,
     /// What counts as a small piece (default 20 mm²).

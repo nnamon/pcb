@@ -75,7 +75,12 @@
           "via-current",
           "thermal-vias",
           "length",
-          "return-path"
+          "return-path",
+          "silk-mirror",
+          "ir-drop",
+          "impedance",
+          "crosstalk",
+          "mechanical"
          ]
         },
         "item": {

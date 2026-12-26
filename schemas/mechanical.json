@@ -1,0 +1,52 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "urn:pcb:mechanical",
+ "title": "pcb mechanical output",
+ "allOf": [
+  {
+   "$ref": "urn:pcb:envelope"
+  }
+ ],
+ "properties": {
+  "schema": {
+   "const": "pcb/mechanical/1"
+  }
+ },
+ "if": {
+  "properties": {
+   "outcome": {
+    "enum": [
+     "done",
+     "rejected"
+    ]
+   }
+  }
+ },
+ "then": {
+  "properties": {
+   "data": {
+    "type": "object",
+    "required": [
+     "parts_total",
+     "parts_with_height",
+     "parts_with_3d_model",
+     "parts",
+     "findings"
+    ],
+    "properties": {
+     "parts_total": { "type": "integer", "minimum": 0 },
+     "parts_with_height": { "type": "integer", "minimum": 0 },
+     "parts_with_3d_model": { "type": "integer", "minimum": 0 },
+     "tallest_top_mm": { "type": ["number", "null"] },
+     "tallest_top_ref": { "type": ["string", "null"] },
+     "tallest_bottom_mm": { "type": ["number", "null"] },
+     "tallest_bottom_ref": { "type": ["string", "null"] },
+     "parts": { "type": "array" },
+     "findings": { "type": "array" },
+     "step_exported": { "type": "string" },
+     "step_bytes": { "type": "integer", "minimum": 0 }
+    }
+   }
+  }
+ }
+}

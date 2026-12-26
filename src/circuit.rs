@@ -561,12 +561,121 @@ pub fn run_noting(n: &Netlist, stated: &Stated) -> (Vec<Fault>, Vec<String>) {
             add("i2c-pullup", &at.reference, &net.name, format!("I2C net {} has no pull-up resistor to a supply; the bus idles low and no device answers, unless a module on it carries the pull-ups", net.name));
         }
     }
+
+    // One-character net-label typos (0.20.0): a named single-pin net within Damerau-Levenshtein distance 1 (or
+    // confusable/case-folded match) of a multi-pin net is usually a silent open circuit that ERC misses.
+    let is_auto_net = |name: &str| {
+        let l = leaf(name);
+        l.is_empty()
+            || l.starts_with("Net-(")
+            || l.starts_with("unconnected-(")
+            || l.starts_with("NC")
+            || l.eq_ignore_ascii_case("GND")
+    };
+    let multi_nets: Vec<(&str, &str)> = n
+        .nets
+        .iter()
+        .filter(|net| net.nodes.len() >= 2 && !is_auto_net(&net.name))
+        .map(|net| (net.name.as_str(), leaf(&net.name)))
+        .collect();
+    for net in &n.nets {
+        if net.nodes.len() != 1 || is_auto_net(&net.name) {
+            continue;
+        }
+        let lone = &net.nodes[0];
+        if is(&lone.reference, &["TP", "NT", "H", "MH"]) {
+            continue;
+        }
+        let l = leaf(&net.name);
+        let l_norm = norm_net_key(l);
+        let mut best: Option<(usize, &str)> = None;
+        for &(full, other) in &multi_nets {
+            if other == l || differs_only_in_digits(l, other) {
+                continue;
+            }
+            let d = damerau_levenshtein(&l.to_ascii_uppercase(), &other.to_ascii_uppercase());
+            let confusable_eq = !l_norm.is_empty() && l_norm == norm_net_key(other);
+            let hit = confusable_eq || (l.len() >= 4 && other.len() >= 4 && d == 1);
+            if hit && best.is_none_or(|(bd, _)| d < bd) {
+                best = Some((d, full));
+            }
+        }
+        if let Some((_, target)) = best {
+            note(format!("net-typo {}", net.name));
+            add(
+                "net-typo",
+                &lone.reference,
+                &net.name,
+                format!(
+                    "net {} has only one pin ({}.{}) and looks like a typo for multi-pin net {}; check the schematic label",
+                    net.name, lone.reference, lone.pin, target
+                ),
+            );
+        }
+    }
     out.sort_by(|a, b| a.item.cmp(&b.item));
     out.dedup_by(|a, b| a.item == b.item);
     let mut read = read.into_inner();
     read.sort();
     read.dedup();
     (out, read)
+}
+
+/// Normalised net key for catching case, separator, and visually confusable typos (`0`/`O`, `1`/`I`/`L`).
+fn norm_net_key(s: &str) -> String {
+    s.chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| match c.to_ascii_uppercase() {
+            '0' => 'O',
+            '1' | 'I' => 'L',
+            x => x,
+        })
+        .collect()
+}
+
+/// True when two equal-length names differ only by replacing ASCII digits with other ASCII digits
+/// (for example `GPIO1` vs `GPIO2`, `D0` vs `D1`), so numbered bus siblings are not flagged as typos.
+fn differs_only_in_digits(a: &str, b: &str) -> bool {
+    let ab: Vec<char> = a.to_ascii_uppercase().chars().collect();
+    let bb: Vec<char> = b.to_ascii_uppercase().chars().collect();
+    if ab.len() != bb.len() {
+        return false;
+    }
+    let mut diffs = 0;
+    for (x, y) in ab.iter().zip(&bb) {
+        if x != y {
+            if !(x.is_ascii_digit() && y.is_ascii_digit()) {
+                return false;
+            }
+            diffs += 1;
+        }
+    }
+    diffs > 0
+}
+
+/// Optimal string alignment (Damerau-Levenshtein) edit distance.
+fn damerau_levenshtein(a: &str, b: &str) -> usize {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    let (m, n) = (a.len(), b.len());
+    let mut d = vec![vec![0usize; n + 1]; m + 1];
+    for (i, row) in d.iter_mut().enumerate().take(m + 1) {
+        row[0] = i;
+    }
+    for (j, cell) in d[0].iter_mut().enumerate().take(n + 1) {
+        *cell = j;
+    }
+    for i in 1..=m {
+        for j in 1..=n {
+            let cost = usize::from(a[i - 1] != b[j - 1]);
+            let mut v = (d[i - 1][j] + 1).min(d[i][j - 1] + 1).min(d[i - 1][j - 1] + cost);
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                v = v.min(d[i - 2][j - 2] + 1);
+            }
+            d[i][j] = v;
+        }
+    }
+    d[m][n]
 }
 
 #[cfg(test)]
@@ -925,5 +1034,21 @@ mod tests {
         let d = decoupling_pairs(&n);
         assert_eq!(d.len(), 1);
         assert_eq!(d[0].ic_pins, ["1", "5"]);
+    }
+
+    #[test]
+    fn net_label_typos() {
+        let n = nl(
+            &[("U1", "MCU"), ("U2", "FLASH")],
+            &[
+                ("SPI_MISO", &[("U1", "1", "IO1", "bidirectional"), ("U2", "1", "DO", "output")]),
+                ("SPI_MIS0", &[("U1", "2", "IO2", "bidirectional")]),
+                ("GPIO1", &[("U1", "3", "P1", "bidirectional"), ("U2", "2", "CS", "input")]),
+                ("GPIO2", &[("U1", "4", "P2", "bidirectional")]),
+            ],
+        );
+        let got = items(&n);
+        assert!(got.iter().any(|i| i == "net-typo U1 SPI_MIS0"), "expected typo hit, got {got:?}");
+        assert!(!got.iter().any(|i| i.contains("GPIO2")), "bus sibling GPIO2 must not trigger typo");
     }
 }
