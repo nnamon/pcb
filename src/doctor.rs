@@ -89,6 +89,12 @@ pub fn run(work: &Path, freerouting: Option<&Path>, java: &str) -> Result<(Vec<C
     for prog in ["timeout", "kicad-cli"] {
         checks.push(check(&format!("{prog} on PATH"), on_path(prog), if on_path(prog) { "found" } else { "missing" }, "found"));
     }
+    if on_path("ngspice") {
+        let nv = Command::new("ngspice").arg("--version").output().map(|o| String::from_utf8_lossy(&o.stdout).lines().next().unwrap_or("found").trim().to_string()).unwrap_or_else(|_| "found".into());
+        checks.push(check("ngspice on PATH", true, nv, "optional (for pcb sim)"));
+    } else {
+        warnings.push(warn("ngspice-missing", "ngspice not found on PATH; install ngspice (or use pcb-ci:10) to run `pcb sim run|loopgain|sweep`"));
+    }
     match freerouting {
         Some(jar) if jar.exists() => {
             let h = sha256_file(jar)?;

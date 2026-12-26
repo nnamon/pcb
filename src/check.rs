@@ -97,6 +97,11 @@ fn fix_of(check: &str, item: &str) -> Option<String> {
         "via-current" => "pcb edit: add vias beside this one (`add_via` ops), each joined to the same copper on both layers".into(),
         "length" => format!("pcb tune --group {first}; pcb length --group {first} shows every member"),
         "return-path" => "move the track over its plane, or close the gap in the plane under it".into(),
+        "silk-mirror" => "set `(justify mirror)` on B.SilkS text and remove `mirror` from F.SilkS text so bottom silkscreen reads correctly".into(),
+        "ir-drop" => "widen the power tracks, shorten the path, or add parallel vias on the rail".into(),
+        "impedance" => "adjust the trace width or pair gap to match `pcb fab` for the board's stackup".into(),
+        "crosstalk" => "increase spacing between the parallel traces to at least 3x dielectric height, or route one on another layer".into(),
+        "mechanical" => "choose a lower-profile part, move it out of the height keepout, or move the button/connector to the board edge".into(),
         "edge-setting" => "set board.design_settings.rules.min_copper_edge_clearance in the .kicad_pro, then pcb zone".into(),
         _ => return None,
     })
@@ -623,6 +628,16 @@ pub fn run_with(l: &Loaded, work: &Path, fab_read_back: bool) -> Result<Report> 
     for (item, msg) in crate::length::plane_findings(&b, &p.return_path) {
         add("return-path", item, 1, msg);
     }
+    // SI/PI checks (0.20.0): DC IR-drop, routed impedance, and same-layer parallel crosstalk (opt-in limits)
+    for (chk, item, msg) in crate::si_pi::analyze(&b, p).findings {
+        add(&chk, item, 1, msg);
+    }
+    // Mechanical Z-height and edge-access checks (0.20.0; opt-in via [mechanical] / [[height_keepout]])
+    if p.mechanical.is_some() || !p.height_keepout.is_empty() {
+        for (item, msg) in crate::mechanical::findings(l, &b) {
+            add("mechanical", item, 1, msg);
+        }
+    }
 
     // side, paste
     let mut bottom_assembled = 0usize;
@@ -856,15 +871,29 @@ pub fn run_with(l: &Loaded, work: &Path, fab_read_back: bool) -> Result<Report> 
         }
     }
 
-    // KiCad's own text on the silkscreen (visible footprint fields, footprint and board text): height and stroke
-    // against the fab file, as [[text]] artwork is judged above
+    // KiCad's own text on the silkscreen (visible footprint fields, footprint and board text): height, stroke and
+    // mirror orientation (0.20.0: B.SilkS must be mirrored, F.SilkS must not be mirrored)
     {
         let mut small: std::collections::BTreeMap<String, Vec<String>> = std::collections::BTreeMap::new();
-        let judge = |t: &sexpr::Node, owner: &str, small: &mut std::collections::BTreeMap<String, Vec<String>>| {
+        let mut bad_mirror: Vec<(String, String)> = vec![];
+        let judge = |t: &sexpr::Node, owner: &str, small: &mut std::collections::BTreeMap<String, Vec<String>>, bad_mirror: &mut Vec<(String, String)>| {
             let layer = t.find("layer").and_then(|l| l.arg(1)).unwrap_or("");
             let hidden = t.find("hide").is_some_and(|h| h.arg(1) != Some("no")) || t.find("effects").is_some_and(|e| e.find("hide").is_some_and(|h| h.arg(1) != Some("no")));
             if hidden || !(layer.ends_with(".SilkS") || layer.ends_with(".Silkscreen")) {
                 return;
+            }
+            let text_val = if t.is("property") { t.arg(2).unwrap_or("") } else { t.arg(1).unwrap_or("") };
+            if !text_val.trim().is_empty() {
+                let mirrored = t
+                    .find("effects")
+                    .and_then(|e| e.find("justify"))
+                    .is_some_and(|j| j.items()[1..].iter().any(|x| x.atom() == Some("mirror")));
+                let is_back = layer.starts_with("B.");
+                if is_back && !mirrored {
+                    bad_mirror.push((owner.to_string(), format!("{owner} text {text_val:?} on {layer} lacks `(justify mirror)` and will print backwards on the bottom side")));
+                } else if !is_back && mirrored {
+                    bad_mirror.push((owner.to_string(), format!("{owner} text {text_val:?} on {layer} has `(justify mirror)` and will print backwards on the top side")));
+                }
             }
             let Some(font) = t.find("effects").and_then(|e| e.find("font")) else { return };
             if font.find("face").is_some() {
@@ -882,11 +911,11 @@ pub fn run_with(l: &Loaded, work: &Path, fab_read_back: bool) -> Result<Report> 
         for fp in &b.footprints {
             let node = sexpr::parse(&b.src[fp.span.0..fp.span.1])?;
             for t in node.items().iter().filter(|t| t.is("property") || t.is("fp_text") || t.is("fp_text_box")) {
-                judge(t, &fp.reference, &mut small);
+                judge(t, &fp.reference, &mut small, &mut bad_mirror);
             }
         }
         for t in b.root.items().iter().filter(|t| t.is("gr_text") || t.is("gr_text_box")) {
-            judge(t, "board text", &mut small);
+            judge(t, "board text", &mut small, &mut bad_mirror);
         }
         for (item, mut owners) in small {
             // every text counts, so a waiver's max is a number of texts (review 21, 7)
@@ -894,6 +923,9 @@ pub fn run_with(l: &Loaded, work: &Path, fab_read_back: bool) -> Result<Report> 
             owners.sort();
             owners.dedup();
             add("silk", item.clone(), n, format!("silkscreen {item}, under the fab file's {} mm height or {} mm stroke, on {} ({}{})", lim.silk_text_mm, lim.silk_line_mm, n, owners.iter().take(8).map(|x| x.as_str()).collect::<Vec<_>>().join(", "), if n > 8 { ", ..." } else { "" }));
+        }
+        for (owner, msg) in bad_mirror {
+            add("silk-mirror", owner, 1, msg);
         }
     }
 

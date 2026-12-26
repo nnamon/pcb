@@ -424,6 +424,28 @@ pub fn check(l: &Loaded, b: Option<&Board>, work: &Path) -> Result<Report> {
                     if info.library.as_deref() == Some("Extended") {
                         if info.preferred { preferred.push(code.clone()) } else { extended.push(code.clone()) }
                     }
+                    // BOM value & package vs. JLCPCB attribute consistency (0.20.0): catches copy-pasted LCSC
+                    // codes whose resistance/capacitance/inductance, voltage rating or chip package contradicts
+                    // the schematic value or footprint.
+                    let jlc_attrs = attributes(&part);
+                    let jlc_pkg = part.get("componentSpecificationEn").and_then(|x| x.as_str()).unwrap_or("");
+                    for reference in refs {
+                        let (val_opt, fp_opt) = comp_val_and_fp(l, b, reference, work);
+                        if let Some(ref val) = val_opt
+                            && let Some(msg) = bom_value_mismatch(reference, code, val, &jlc_attrs)
+                        {
+                            r.findings.push(Finding { item: format!("{reference} value"), message: msg });
+                        }
+                        if let Some(ref fp) = fp_opt
+                            && let (Some(fp_pkg), Some(part_pkg)) = (imperial_package(fp), imperial_package(jlc_pkg))
+                            && fp_pkg != part_pkg
+                        {
+                            r.findings.push(Finding {
+                                item: format!("{reference} package"),
+                                message: format!("{reference} ({code}): footprint package is {fp_pkg}, JLCPCB part package is {part_pkg} ({jlc_pkg})"),
+                            });
+                        }
+                    }
                 }
                 if let Some(f) = &info.fetched
                     && days_between(f, &today).map(|n| n > STALE_DAYS).unwrap_or(true) {
@@ -489,6 +511,202 @@ pub fn check(l: &Loaded, b: Option<&Board>, work: &Path) -> Result<Report> {
         r.warnings.push(warn("parts-stale", format!("JLCPCB data older than {STALE_DAYS} days for {}; run `pcb parts --live` before ordering", stale.join(", "))));
     }
     Ok(r)
+}
+
+/// Look up a component's schematic/board Value and footprint name by reference.
+fn comp_val_and_fp(l: &Loaded, b: Option<&Board>, reference: &str, work: &Path) -> (Option<String>, Option<String>) {
+    if let Some(fp) = b.and_then(|board| board.footprint_by_ref(reference)) {
+        return (Some(fp.value.clone()), Some(fp.lib_id.clone()));
+    }
+    if let Some(nl_rel) = l.project.project.netlist.as_ref() {
+        let p = l.path.parent().unwrap_or(Path::new(".")).join(nl_rel);
+        if let Ok(nl) = crate::netlist::load(&p, work)
+            && let Some(c) = nl.comps.iter().find(|c| c.reference == reference)
+        {
+            return (Some(c.value.clone()), Some(c.footprint.clone()));
+        }
+    }
+    (None, None)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PassiveKind {
+    Resistance,
+    Capacitance,
+    Inductance,
+}
+
+impl PassiveKind {
+    fn label(self) -> &'static str {
+        match self {
+            PassiveKind::Resistance => "Resistance",
+            PassiveKind::Capacitance => "Capacitance",
+            PassiveKind::Inductance => "Inductance",
+        }
+    }
+}
+
+/// Extract a standard imperial SMD chip size (`0201`..`2512`) from a footprint or package string.
+pub fn imperial_package(s: &str) -> Option<&'static str> {
+    const CODES: [&str; 8] = ["0201", "0402", "0603", "0805", "1206", "1210", "2010", "2512"];
+    let bytes = s.as_bytes();
+    for code in CODES {
+        let cb = code.as_bytes();
+        let mut i = 0;
+        while i + cb.len() <= bytes.len() {
+            if &bytes[i..i + cb.len()] == cb {
+                let left_ok = i == 0 || !bytes[i - 1].is_ascii_digit();
+                let right_ok = i + cb.len() == bytes.len() || !bytes[i + cb.len()].is_ascii_digit();
+                if left_ok && right_ok {
+                    return Some(code);
+                }
+            }
+            i += 1;
+        }
+    }
+    None
+}
+
+/// Parse a value token like `10k`, `4k7`, `100nF`, `0.1uF`, `4.7uH`, `22pF` into `(kind, SI value)`.
+fn parse_passive_token(ref_prefix: &str, tok: &str) -> Option<(PassiveKind, f64)> {
+    let had_omega = tok.contains('Ω');
+    let t = tok.trim().trim_end_matches(',').replace('Ω', "").replace(['µ', 'μ'], "u");
+    if t.is_empty() {
+        return None;
+    }
+    if let Some(v) = parse_unit_val(&t, &["f", "F"], ref_prefix == "C") {
+        return Some((PassiveKind::Capacitance, v));
+    }
+    if let Some(v) = parse_unit_val(&t, &["h", "H"], ref_prefix == "L") {
+        return Some((PassiveKind::Inductance, v));
+    }
+    let explicit_ohm = had_omega || t.to_ascii_lowercase().ends_with("ohm") || t.to_ascii_lowercase().ends_with("ohms") || t.ends_with('R') || t.ends_with('r');
+    if (ref_prefix == "R" || explicit_ohm)
+        && let Some(o) = crate::circuit::ohms(&t)
+    {
+        return Some((PassiveKind::Resistance, o));
+    }
+    None
+}
+
+fn parse_unit_val(raw: &str, unit_chars: &[&str], allow_bare_prefix: bool) -> Option<f64> {
+    let mut s = raw.to_string();
+    let mut had_unit = false;
+    for u in unit_chars {
+        if let Some(rest) = s.strip_suffix(u) {
+            s = rest.to_string();
+            had_unit = true;
+            break;
+        }
+    }
+    if !had_unit && !allow_bare_prefix {
+        return None;
+    }
+    let mult = |c: char| -> Option<f64> {
+        match c {
+            'p' | 'P' => Some(1e-12),
+            'n' | 'N' => Some(1e-9),
+            'u' | 'U' => Some(1e-6),
+            'm' => Some(1e-3),
+            'k' | 'K' => Some(1e3),
+            'M' => Some(1e6),
+            _ => None,
+        }
+    };
+    if let Some(last) = s.chars().last()
+        && let Some(m) = mult(last)
+    {
+        let num = s[..s.len() - last.len_utf8()].parse::<f64>().ok()?;
+        return (num > 0.0).then_some(num * m);
+    }
+    for (idx, ch) in s.char_indices() {
+        if idx > 0
+            && idx + ch.len_utf8() < s.len()
+            && let Some(m) = mult(ch)
+        {
+            let a = &s[..idx];
+            let b = &s[idx + ch.len_utf8()..];
+            if a.chars().all(|c| c.is_ascii_digit()) && b.chars().all(|c| c.is_ascii_digit()) {
+                let num = format!("{a}.{b}").parse::<f64>().ok()?;
+                return (num > 0.0).then_some(num * m);
+            }
+        }
+    }
+    if had_unit {
+        let num = s.parse::<f64>().ok()?;
+        return (num > 0.0).then_some(num);
+    }
+    None
+}
+
+fn parse_volts_token(tok: &str) -> Option<f64> {
+    let s = tok.trim().strip_suffix('V').or_else(|| tok.trim().strip_suffix('v'))?;
+    let v = s.parse::<f64>().ok()?;
+    (v > 0.0 && v <= 2000.0).then_some(v)
+}
+
+/// Compare schematic value against JLCPCB cached `attributes` for R/C/L passives.
+pub fn bom_value_mismatch(reference: &str, code: &str, sch_val: &str, attrs: &BTreeMap<String, String>) -> Option<String> {
+    let prefix_end = reference.find(|c: char| !c.is_ascii_alphabetic()).unwrap_or(reference.len());
+    let prefix = reference[..prefix_end].to_ascii_uppercase();
+    if !matches!(prefix.as_str(), "R" | "C" | "L") {
+        return None;
+    }
+    let mut sch_main: Option<(PassiveKind, f64)> = None;
+    let mut sch_volts: Option<f64> = None;
+    for tok in sch_val.split(|c: char| c.is_whitespace() || c == '/' || c == ',') {
+        if sch_main.is_none() {
+            sch_main = parse_passive_token(&prefix, tok);
+        }
+        if sch_volts.is_none() {
+            sch_volts = parse_volts_token(tok);
+        }
+    }
+    let (skind, sval) = sch_main?;
+
+    let jlc_val = |k: PassiveKind| -> Option<(PassiveKind, f64, &str)> {
+        let raw = attrs.get(k.label())?;
+        let pfx = match k {
+            PassiveKind::Resistance => "R",
+            PassiveKind::Capacitance => "C",
+            PassiveKind::Inductance => "L",
+        };
+        let first = raw.split_whitespace().next()?;
+        let (_, v) = parse_passive_token(pfx, first)?;
+        Some((k, v, raw.as_str()))
+    };
+    let jlc_primary = jlc_val(skind)
+        .or_else(|| jlc_val(PassiveKind::Resistance))
+        .or_else(|| jlc_val(PassiveKind::Capacitance))
+        .or_else(|| jlc_val(PassiveKind::Inductance));
+
+    if let Some((jkind, jval, jraw)) = jlc_primary {
+        if jkind != skind {
+            return Some(format!(
+                "{reference} ({code}): schematic value is {sch_val:?} ({}), but JLCPCB part has {} = {jraw}",
+                skind.label(),
+                jkind.label()
+            ));
+        }
+        let denom = sval.abs().max(jval.abs()).max(1e-18);
+        if (sval - jval).abs() / denom > 0.05 {
+            return Some(format!(
+                "{reference} ({code}): schematic value is {sch_val:?}, but JLCPCB part {} is {jraw}",
+                skind.label()
+            ));
+        }
+    }
+
+    if let Some(sv) = sch_volts
+        && let Some(jv_raw) = attrs.get("Voltage Rated")
+        && let Some(jv) = jv_raw.split_whitespace().next().and_then(parse_volts_token)
+        && jv + 1e-6 < sv
+    {
+        return Some(format!(
+            "{reference} ({code}): schematic specifies {sv} V ({sch_val:?}), but JLCPCB Voltage Rated is {jv_raw}"
+        ));
+    }
+    None
 }
 
 /// The LCSC codes `pcb parts --live` fetches: every assembled part, and every part of the netlist with a code,
@@ -759,5 +977,25 @@ mod tests {
         assert_eq!((all.len(), left), (2, 0));
         // an empty reply (JLCPCB sends list: null) is no hits
         assert!(rank(&[serde_json::json!({"data": {"componentPageInfo": {"list": null}}})], false, 10).0.is_empty());
+    }
+
+    #[test]
+    fn bom_value_and_package_checks_catch_mismatches() {
+        let mut r_attrs = BTreeMap::new();
+        r_attrs.insert("Resistance".into(), "10kΩ".into());
+        assert!(bom_value_mismatch("R1", "C25804", "10k", &r_attrs).is_none());
+        assert!(bom_value_mismatch("R1", "C25804", "1k", &r_attrs).is_some());
+
+        let mut c_attrs = BTreeMap::new();
+        c_attrs.insert("Capacitance".into(), "100nF".into());
+        c_attrs.insert("Voltage Rated".into(), "16V".into());
+        assert!(bom_value_mismatch("C1", "C25744", "100nF", &c_attrs).is_none());
+        assert!(bom_value_mismatch("C1", "C25744", "0.1uF 16V", &c_attrs).is_none());
+        assert!(bom_value_mismatch("C1", "C25744", "100nF 50V", &c_attrs).is_some());
+        assert!(bom_value_mismatch("R2", "C25744", "10k", &c_attrs).is_some());
+
+        assert_eq!(imperial_package("Resistor_SMD:R_0603_1608Metric"), Some("0603"));
+        assert_eq!(imperial_package("0402"), Some("0402"));
+        assert_eq!(imperial_package("QFN-56-1EP_7x7mm"), None);
     }
 }
